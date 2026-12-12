@@ -184,7 +184,7 @@ main { min-width: 0; padding: 28px 32px 48px; display: grid; gap: 20px; align-co
 .card-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
 .card-sub { color: var(--ink-muted); font-size: 0.82rem; margin-top: 2px; }
 
-.grid-2 { display: grid; gap: 20px; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); }
+.grid-2 { display: grid; gap: 20px; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); align-items: start; }
 .span-2 { grid-column: 1 / -1; }
 
 /* ---------- stat tiles (KPI row) ---------- */
@@ -279,7 +279,7 @@ input[readonly] { background: var(--wash); color: var(--ink-2); }
 
 /* ---------- charts ---------- */
 .chart { position: relative; }
-.chart svg { display: block; width: 100%; height: auto; overflow: visible; }
+.chart svg.plot { display: block; max-width: 100%; overflow: visible; } /* the plot only: icons in the table view keep their own size */
 .chart .grid-line { stroke: var(--grid); stroke-width: 1; }
 .chart .zero-line { stroke: var(--baseline); stroke-width: 1; }
 .chart .tick { fill: var(--axis); font-size: 11px; font-variant-numeric: tabular-nums; }

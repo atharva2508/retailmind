@@ -71,7 +71,8 @@ export function VarianceChart({
   const labelEvery = Math.max(1, Math.ceil(data.length / Math.max(2, Math.floor(plotW / 64))));
 
   const missing = values.reduce<number>((sum, v) => sum + Math.min(0, v ?? 0), 0);
-  const varianceDays = data.filter((d) => d.status === "VARIANCE").length;
+  // Days off balance for THIS measure (status VARIANCE can come from the other measure).
+  const varianceDays = values.filter((v) => v != null && v !== 0).length;
   const noDataDays = data.filter((d) => d.status === "NO_DATA").length;
 
   const tip = hover != null ? data[hover] : null;
@@ -133,6 +134,7 @@ export function VarianceChart({
         <div ref={box} style={{ position: "relative" }}>
           {/* One tab stop for the whole chart; arrow keys move between days, Enter opens one. */}
           <svg
+            className="plot"
             width={W}
             height={H}
             viewBox={`0 0 ${W} ${H}`}
@@ -202,7 +204,7 @@ export function VarianceChart({
         </div>
       )}
       <p className="sub">
-        {varianceDays === 0 ? "Every day with data balanced." : `${varianceDays} of ${data.length} days off balance, ${count(-missing)} units missing in total.`}
+        {varianceDays === 0 ? "Every day with data balanced." : `${varianceDays} of ${data.length} days off balance${missing < 0 ? `, ${count(Math.abs(missing))} units missing in total` : ""}.`}
         {noDataDays > 0 && ` ${noDataDays} days have no snapshot.`}
       </p>
     </div>

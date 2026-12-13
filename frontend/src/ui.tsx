@@ -90,6 +90,9 @@ const STATUS: Record<string, { tone: Tone; label: string }> = {
   STABLE: { tone: "good", label: "Stable" },
   APPROVED: { tone: "good", label: "Approved" },
   APPLIED: { tone: "good", label: "Applied" },
+  RUNNING: { tone: "good", label: "Running" },
+  UPCOMING: { tone: "neutral", label: "Coming up" },
+  ENDED: { tone: "neutral", label: "Ended" },
   STALE: { tone: "warning", label: "Stale" },
   AT_RISK: { tone: "warning", label: "At risk" },
   PENDING_REVIEW: { tone: "warning", label: "Pending review" },
@@ -99,6 +102,11 @@ const STATUS: Record<string, { tone: Tone; label: string }> = {
   NO_DATA: { tone: "critical", label: "No data" },
   REJECTED: { tone: "critical", label: "Rejected" },
   SUGGESTED: { tone: "neutral", label: "Suggested" },
+  READY: { tone: "neutral", label: "Ready" },
+  IMPORTING: { tone: "neutral", label: "Importing…" },
+  IMPORTED: { tone: "good", label: "Imported" },
+  DUPLICATE: { tone: "neutral", label: "Already imported" },
+  FAILED: { tone: "critical", label: "Not imported" },
 };
 
 const TONE_ICON: Record<Tone, string> = { good: "check", warning: "alert", serious: "alert", critical: "cross", neutral: "dash" };
@@ -192,6 +200,11 @@ const compact = new Intl.NumberFormat(undefined, { notation: "compact", maximumF
 export function count(value: number | null | undefined): string {
   if (value == null) return "–";
   return Math.abs(value) >= 10_000 ? compact.format(value) : integer.format(value);
+}
+
+/** Exact count with separators, never compacted: for arithmetic a reader must be able to check. */
+export function full(value: number | null | undefined): string {
+  return value == null ? "–" : integer.format(value);
 }
 
 export function money(value: number | null | undefined): string {

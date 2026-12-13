@@ -46,6 +46,12 @@ public class PricingPromotionProposalController {
         return pricingPromotionProposalService.suggestDiscounts(storeAccessService.resolveStore(authentication, storeId));
     }
 
+    @GetMapping("/promotions")
+    @PreAuthorize("hasAnyRole('ADMIN','STORE_MANAGER','USER','REVIEWER')")
+    public List<java.util.Map<String, Object>> listPromotions(@RequestParam(required = false) Long storeId, Authentication authentication) {
+        return pricingPromotionProposalService.listPromotions(storeAccessService.resolveStore(authentication, storeId));
+    }
+
     @PostMapping("/proposals")
     @PreAuthorize("hasAnyRole('ADMIN','STORE_MANAGER','REVIEWER')")
     public ResponseEntity<PricingPromotionProposal> createProposal(@Valid @RequestBody CreateProposalRequest request,

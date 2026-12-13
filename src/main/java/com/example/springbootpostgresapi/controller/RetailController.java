@@ -32,7 +32,7 @@ public class RetailController {
                                                                Authentication authentication) {
         Long store = storeAccessService.resolveStore(authentication, id);
         LocalDate businessDate = date != null ? LocalDate.parse(date) : LocalDate.now();
-        return ResponseEntity.ok(inventoryService.getStoreReconciliation(store, businessDate));
+        return ResponseEntity.ok(inventoryService.getStoreReconciliationDetail(store, businessDate));
     }
 
     // One request for a chart of many days, instead of one request per day (which tripped the rate limit).

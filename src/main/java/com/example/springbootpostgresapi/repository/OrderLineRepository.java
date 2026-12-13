@@ -9,6 +9,7 @@ import org.springframework.stereotype.Repository;
 @Repository
 public interface OrderLineRepository extends JpaRepository<OrderLine, Long> {
     List<OrderLine> findByStoreId(Long storeId);
+    List<OrderLine> findByStoreIdAndOrderIdIn(Long storeId, java.util.Collection<String> orderIds);
     List<OrderLine> findByStoreIdAndConfirmedAtBetween(Long storeId, LocalDateTime from, LocalDateTime to);
     List<OrderLine> findByStoreIdAndCancelledAtBetween(Long storeId, LocalDateTime from, LocalDateTime to);
 }

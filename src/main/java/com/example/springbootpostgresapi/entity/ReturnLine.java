@@ -10,6 +10,7 @@ import jakarta.persistence.Index;
 import jakarta.persistence.JoinColumn;
 import jakarta.persistence.ManyToOne;
 import jakarta.persistence.Table;
+import jakarta.persistence.UniqueConstraint;
 import java.time.LocalDateTime;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
@@ -17,7 +18,8 @@ import lombok.Data;
 import lombok.NoArgsConstructor;
 
 @Entity
-@Table(name = "return_lines", indexes = @Index(name = "idx_return_store_received", columnList = "store_id, received_at"))
+@Table(name = "return_lines", indexes = @Index(name = "idx_return_store_received", columnList = "store_id, received_at"),
+        uniqueConstraints = @UniqueConstraint(name = "uq_return_lines_store_return_line", columnNames = {"store_id", "return_id", "line_no"}))
 @Data
 @NoArgsConstructor
 @AllArgsConstructor

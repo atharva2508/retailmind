@@ -32,7 +32,7 @@ import org.springframework.web.server.ResponseStatusException;
 @RequiredArgsConstructor
 public class InventoryImportService {
 
-    private static final Pattern FILE_NAME_PATTERN = Pattern.compile("^([A-Za-z0-9_-]+)_(\\d{8})_(SOD|EOD)\\.csv$");
+    private static final Pattern FILE_NAME_PATTERN = Pattern.compile("^([A-Za-z0-9_-]+)_(\\d{8})_(SOD|EOD|ORDERS|RETURNS)\\.csv$");
 
     private static final int MAX_AGE_DAYS = 30;
 
@@ -44,41 +44,13 @@ public class InventoryImportService {
 
     @Transactional
     public Map<String, Object> applySyntheticImport(InventoryImportRequest request, String actor) {
-        Store store = storeRepository.findById(request.storeId())
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Store not found: " + request.storeId()));
-
-        if (!store.isActive()) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Store is inactive: " + store.getStoreCode());
-        }
-
         String snapshotType = request.snapshotType() == null ? "" : request.snapshotType().trim().toUpperCase();
         if (!snapshotType.equals("SOD") && !snapshotType.equals("EOD")) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Snapshot type must be SOD or EOD");
         }
-
-        LocalDate asOf;
-        try {
-            asOf = LocalDate.parse(request.asOf());
-        } catch (Exception ex) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "asOf must be a valid ISO date");
-        }
-        if (asOf.isAfter(LocalDate.now())) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "asOf cannot be in the future");
-        }
-        // ponytail: fixed window. Make it a property if real backfills need older days.
-        if (asOf.isBefore(LocalDate.now().minusDays(MAX_AGE_DAYS))) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "asOf is older than " + MAX_AGE_DAYS + " days");
-        }
-
-        // The file name must agree with the body: same store, same date, same snapshot type.
-        String fileName = request.fileName() == null ? "" : request.fileName().trim();
-        Matcher matcher = FILE_NAME_PATTERN.matcher(fileName);
-        if (!matcher.matches() || !matcher.group(1).equalsIgnoreCase(store.getStoreCode())
-                || !matcher.group(2).equals(asOf.format(DateTimeFormatter.BASIC_ISO_DATE))
-                || !matcher.group(3).equals(snapshotType)) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
-                    "Filename must match <STORE_CODE>_<yyyyMMdd>_<SOD|EOD>.csv and agree with store, asOf and snapshot type");
-        }
+        FileHeader file = openFile(request.storeId(), snapshotType, request.asOf(), request.fileName());
+        Store store = file.store();
+        LocalDate asOf = file.asOf();
 
         List<InventoryImportRequest.InventoryRow> rows = request.rows() == null ? List.of() : request.rows();
         if (rows.isEmpty()) {
@@ -148,26 +120,70 @@ public class InventoryImportService {
             errorSummary.append("AUD mismatch rows: ").append(audMismatchCount).append("; ");
         }
 
-        String checksum = sha256(content.toString());
-        // Same store, day, type and content was already applied. Throwing rolls back the snapshots written above.
-        if (inventoryImportRepository.existsByStoreIdAndSnapshotTypeAndAsOfAndChecksum(store.getId(), snapshotType, asOf, checksum)) {
+        return record(file, content.toString(), rows.size(), unknownSkuCount, missingSkuCount,
+                errorSummary.length() == 0 ? null : errorSummary.toString(), actor);
+    }
+
+    /** A daily file whose name, store and date have been checked. */
+    public record FileHeader(Store store, String type, LocalDate asOf, String fileName) {}
+
+    /** Checks shared by every daily file: active store, a recent date, and a name that agrees with both. */
+    public FileHeader openFile(Long storeId, String type, String date, String name) {
+        Store store = storeRepository.findById(storeId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Store not found: " + storeId));
+        if (!store.isActive()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Store is inactive: " + store.getStoreCode());
+        }
+        LocalDate asOf;
+        try {
+            asOf = LocalDate.parse(date);
+        } catch (Exception ex) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "asOf must be a valid ISO date");
+        }
+        if (asOf.isAfter(LocalDate.now())) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "asOf cannot be in the future");
+        }
+        // ponytail: fixed window. Make it a property if real backfills need older days.
+        if (asOf.isBefore(LocalDate.now().minusDays(MAX_AGE_DAYS))) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "asOf is older than " + MAX_AGE_DAYS + " days");
+        }
+        String fileName = name == null ? "" : name.trim();
+        Matcher matcher = FILE_NAME_PATTERN.matcher(fileName);
+        if (!matcher.matches() || !matcher.group(1).equalsIgnoreCase(store.getStoreCode())
+                || !matcher.group(2).equals(asOf.format(DateTimeFormatter.BASIC_ISO_DATE))
+                || !matcher.group(3).equals(type)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "Filename must be <STORE_CODE>_<yyyyMMdd>_" + type + ".csv and agree with the store and asOf");
+        }
+        return new FileHeader(store, type, asOf, fileName);
+    }
+
+    /** Logs an order or return file the same way as a stock file, so it shows in recent imports and cannot be sent twice. */
+    public Map<String, Object> recordActivityFile(FileHeader file, String content, int rowCount, String actor) {
+        return record(file, content, rowCount, 0, 0, null, actor);
+    }
+
+    private Map<String, Object> record(FileHeader file, String content, int rowCount, int unknownSkuCount, int missingSkuCount,
+                                       String errorSummary, String actor) {
+        Long storeId = file.store().getId();
+        String checksum = sha256(content);
+        // Same store, day, type and content was already applied. Throwing rolls back everything written for this file.
+        if (inventoryImportRepository.existsByStoreIdAndSnapshotTypeAndAsOfAndChecksum(storeId, file.type(), file.asOf(), checksum)) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "This file was already imported");
         }
-        InventoryImport inventoryImport = InventoryImport.builder()
-                .storeId(store.getId())
-                .storeCodeRaw(store.getStoreCode())
-                .fileName(fileName)
+        InventoryImport saved = inventoryImportRepository.save(InventoryImport.builder()
+                .storeId(storeId)
+                .storeCodeRaw(file.store().getStoreCode())
+                .fileName(file.fileName())
                 .checksum(checksum)
-                .snapshotType(snapshotType)
-                .asOf(asOf)
+                .snapshotType(file.type())
+                .asOf(file.asOf())
                 .status("APPLIED")
-                .rowCount(rows.size())
+                .rowCount(rowCount)
                 .unknownSkuCount(unknownSkuCount)
                 .missingSkuCount(missingSkuCount)
-                .errorSummary(errorSummary.length() == 0 ? null : errorSummary.toString())
-                .build();
-
-        InventoryImport saved = inventoryImportRepository.save(inventoryImport);
+                .errorSummary(errorSummary)
+                .build());
         auditEventService.log("IMPORT", "INVENTORY_IMPORT", saved.getId(), saved.getStoreId(), actor, "Imported file " + saved.getFileName() + " with row count " + saved.getRowCount());
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("id", saved.getId());

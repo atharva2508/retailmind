@@ -10,6 +10,7 @@ import jakarta.persistence.Index;
 import jakarta.persistence.JoinColumn;
 import jakarta.persistence.ManyToOne;
 import jakarta.persistence.Table;
+import jakarta.persistence.UniqueConstraint;
 import java.time.LocalDateTime;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
@@ -20,7 +21,7 @@ import lombok.NoArgsConstructor;
 @Table(name = "order_lines", indexes = {
         @Index(name = "idx_order_store_confirmed", columnList = "store_id, confirmed_at"),
         @Index(name = "idx_order_store_cancelled", columnList = "store_id, cancelled_at")
-})
+}, uniqueConstraints = @UniqueConstraint(name = "uq_order_lines_store_order_line", columnNames = {"store_id", "order_id", "line_no"}))
 @Data
 @NoArgsConstructor
 @AllArgsConstructor

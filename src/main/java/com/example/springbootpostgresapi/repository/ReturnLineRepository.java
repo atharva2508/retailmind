@@ -9,5 +9,6 @@ import org.springframework.stereotype.Repository;
 @Repository
 public interface ReturnLineRepository extends JpaRepository<ReturnLine, Long> {
     List<ReturnLine> findByStoreId(Long storeId);
+    List<ReturnLine> findByStoreIdAndReturnIdIn(Long storeId, java.util.Collection<String> returnIds);
     List<ReturnLine> findByStoreIdAndReceivedAtBetween(Long storeId, LocalDateTime from, LocalDateTime to);
 }

@@ -1051,6 +1051,110 @@ class ProductControllerIntegrationTest {
                 .andExpect(jsonPath("$.targetSku", is("SKU-3003")));
     }
 
+    @Test
+    void dayDetailExplainsTheVarianceAndNamesTheProducts() throws Exception {
+        // Seed day 2026-11-05, store 1: mouse SOD 18 -> EOD 13 with 4 confirmed and 1 customer cancel (expected 15, -2);
+        // cable SOD 8 -> EOD 7 with no orders (expected 8, -1), and its bad return went to the vendor (RAC -1 expected, +1 off).
+        mockMvc.perform(get("/api/stores/1/reconciliation").param("date", "2026-11-05")
+                        .header("Authorization", "Bearer " + tokenFor("admin", "admin123")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.components.sodBal", is(26)))
+                .andExpect(jsonPath("$.components.confirmed", is(4)))
+                .andExpect(jsonPath("$.components.customerCancelled", is(1)))
+                .andExpect(jsonPath("$.components.goodReturnsMoved", is(0)))
+                .andExpect(jsonPath("$.components.eodBal", is(20)))
+                .andExpect(jsonPath("$.components.badReturnsSent", is(1)))
+                .andExpect(jsonPath("$.expectedEodBal", is(23)))
+                .andExpect(jsonPath("$.products", hasSize(2)))
+                .andExpect(jsonPath("$.products[0].sku", is("SKU-1001")))
+                .andExpect(jsonPath("$.products[0].expectedEodBal", is(15)))
+                .andExpect(jsonPath("$.products[0].balVariance", is(-2)))
+                .andExpect(jsonPath("$.products[1].sku", is("SKU-2002")))
+                .andExpect(jsonPath("$.products[1].balVariance", is(-1)))
+                .andExpect(jsonPath("$.products[1].racVariance", is(1)));
+    }
+
+    @Test
+    void newPriceIsAPriceChangeAndPercentOffIsADiscount() throws Exception {
+        String manager = tokenFor("store_manager", "manager123");
+        String newPrice = "\"proposedValues\":\"{\\\"newPrice\\\":99.5}\"";
+        String percent = "\"proposedValues\":\"{\\\"discountPercent\\\":5}\"";
+        mockMvc.perform(post("/api/proposals").header("Authorization", "Bearer " + manager).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"proposalType\":\"PRICE_CHANGE\",\"targetSku\":\"SKU-3003\"," + newPrice + "}"))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.proposalType", is("PRICE_CHANGE")));
+        // A new price is not a discount, and a price change is not a percent off.
+        mockMvc.perform(post("/api/proposals").header("Authorization", "Bearer " + manager).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"proposalType\":\"DISCOUNT\",\"targetSku\":\"SKU-3003\"," + newPrice + "}"))
+                .andExpect(status().isBadRequest());
+        mockMvc.perform(post("/api/proposals").header("Authorization", "Bearer " + manager).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"proposalType\":\"PRICE_CHANGE\",\"targetSku\":\"SKU-3003\"," + percent + "}"))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void approvedPromotionRunsAsADealWithoutChangingThePrice() throws Exception {
+        String manager = tokenFor("store_manager", "manager123");
+        String reviewer = tokenFor("reviewer", "reviewer123");
+        String admin = tokenFor("admin", "admin123");
+        BigDecimal priceBefore = productRepository.findBySku("SKU-3003").orElseThrow().getPrice();
+        java.util.Map<String, Object> bogof = java.util.Map.of("mechanic", "BUY_X_GET_Y_FREE", "buyQty", 1, "getQty", 1,
+                "startDate", LocalDate.now().toString(), "endDate", LocalDate.now().plusDays(13).toString());
+
+        long first = promotion(manager, bogof).andExpect(status().isCreated())
+                .andExpect(jsonPath("$.proposalType", is("PROMOTION"))).andReturn().getResponse().getContentAsString().transform(this::idOf);
+        approveAndApply(reviewer, admin, first).andExpect(status().isOk()).andExpect(jsonPath("$.status", is("APPLIED")));
+
+        if (productRepository.findBySku("SKU-3003").orElseThrow().getPrice().compareTo(priceBefore) != 0) {
+            throw new AssertionError("A promotion must not change the shelf price");
+        }
+        mockMvc.perform(get("/api/promotions").param("storeId", "1").header("Authorization", "Bearer " + manager))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[?(@.sku == 'SKU-3003' && @.label == 'Buy 1 get 1 free' && @.status == 'ACTIVE' && @.savingPercent == 50)]").isNotEmpty());
+
+        // One deal per product at a time: an overlapping second promotion cannot be applied.
+        long second = idOf(promotion(manager, bogof).andExpect(status().isCreated()).andReturn().getResponse().getContentAsString());
+        approveAndApply(reviewer, admin, second).andExpect(status().isConflict());
+    }
+
+    @Test
+    void promotionTermsMustBeARealSavingWithValidDates() throws Exception {
+        String manager = tokenFor("store_manager", "manager123");
+        String start = LocalDate.now().toString();
+        String end = LocalDate.now().plusDays(7).toString();
+        // "2 for 500" on a product that costs less than 100 saves nothing.
+        promotion(manager, java.util.Map.of("mechanic", "MULTIBUY_PRICE", "buyQty", 2, "dealPrice", 500, "startDate", start, "endDate", end))
+                .andExpect(status().isBadRequest());
+        promotion(manager, java.util.Map.of("mechanic", "BUY_X_GET_Y_FREE", "buyQty", 2, "getQty", 1, "startDate", end, "endDate", start))
+                .andExpect(status().isBadRequest());
+        promotion(manager, java.util.Map.of("discountPercent", 5)).andExpect(status().isBadRequest());
+        promotion(manager, java.util.Map.of("mechanic", "BUY_X_GET_Y_PERCENT_OFF", "buyQty", 1, "getQty", 1, "percentOff", 50, "startDate", start, "endDate", end))
+                .andExpect(status().isCreated());
+        mockMvc.perform(get("/api/promotions").param("storeId", "2").header("Authorization", "Bearer " + manager))
+                .andExpect(status().isForbidden());
+    }
+
+    private ResultActions promotion(String token, java.util.Map<String, Object> terms) throws Exception {
+        return mockMvc.perform(post("/api/proposals").header("Authorization", "Bearer " + token).contentType(MediaType.APPLICATION_JSON)
+                .content(objectMapper.writeValueAsString(java.util.Map.of("proposalType", "PROMOTION", "targetSku", "SKU-3003",
+                        "proposedValues", objectMapper.writeValueAsString(terms)))));
+    }
+
+    private ResultActions approveAndApply(String reviewer, String admin, long id) throws Exception {
+        mockMvc.perform(post("/api/proposals/" + id + "/review").header("Authorization", "Bearer " + reviewer)
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"decision\":\"APPROVE\"}"))
+                .andExpect(status().isOk());
+        return mockMvc.perform(post("/api/proposals/" + id + "/apply").header("Authorization", "Bearer " + admin));
+    }
+
+    private long idOf(String json) {
+        try {
+            return objectMapper.readTree(json).get("id").asLong();
+        } catch (Exception e) {
+            throw new AssertionError(e);
+        }
+    }
+
     private ResultActions putProduct(String adminToken, Product product, String sku) throws Exception {
         return mockMvc.perform(put("/api/products/" + product.getId()).header("Authorization", "Bearer " + adminToken)
                 .contentType(MediaType.APPLICATION_JSON)
@@ -1094,7 +1198,8 @@ class ProductControllerIntegrationTest {
     private long createProposal(String token, String escapedValues, String sku) throws Exception {
         MvcResult created = mockMvc.perform(post("/api/proposals").header("Authorization", "Bearer " + token)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"proposalType\":\"DISCOUNT\",\"targetSku\":\"" + sku + "\",\"proposedValues\":\"" + escapedValues + "\"}"))
+                        .content("{\"proposalType\":\"" + (escapedValues.contains("newPrice") ? "PRICE_CHANGE" : "DISCOUNT")
+                                + "\",\"targetSku\":\"" + sku + "\",\"proposedValues\":\"" + escapedValues + "\"}"))
                 .andExpect(status().isCreated())
                 .andReturn();
         return objectMapper.readTree(created.getResponse().getContentAsString()).get("id").asLong();

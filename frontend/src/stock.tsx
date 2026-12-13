@@ -1,7 +1,7 @@
-import { FormEvent, useMemo, useState } from "react";
+import { FormEvent, Fragment, ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "./api";
 import { ReconciliationTrend, SegmentedBar } from "./charts";
-import { Banner, Card, count, day, daysAgo, ErrorBox, Loading, money, PageHead, Status, STORES, Tile, today, useLoad, when } from "./ui";
+import { Banner, Card, count, day, daysAgo, ErrorBox, full, Loading, money, PageHead, Status, STORES, Tile, today, useLoad, when } from "./ui";
 
 interface LowStockItem {
   productId: number;
@@ -30,6 +30,34 @@ interface ReconciliationResult {
   overnightGap: number | null;
   status: string;
   asOf: string | null;
+  components?: {
+    sodBal: number;
+    confirmed: number;
+    customerCancelled: number;
+    goodReturnsMoved: number;
+    eodBal: number;
+    sodRac: number;
+    returnsReceived: number;
+    badReturnsSent: number;
+    expectedEodRac: number;
+    eodRac: number;
+  };
+  products?: ProductOffBalance[];
+}
+
+interface ProductOffBalance {
+  productId: number;
+  sku: string | null;
+  name: string | null;
+  missing: "SOD" | "EOD" | null;
+  sodBal: number | null;
+  confirmed: number;
+  customerCancelled: number;
+  goodReturnsMoved: number;
+  expectedEodBal: number | null;
+  eodBal: number | null;
+  balVariance: number | null;
+  racVariance: number | null;
 }
 
 interface Summary {
@@ -64,6 +92,7 @@ interface Details {
   absent: boolean;
   asOf: string | null;
   dataStatus: string;
+  promotion?: { label: string; endDate: string } | null;
 }
 
 const ISSUE_NAMES: Record<string, string> = {
@@ -169,7 +198,17 @@ export function Dashboard({ storeId, showReconciliation, onOpenReconciliation }:
   );
 }
 
-function LowStockTable({ items, onPick }: { items: LowStockItem[]; onPick?: (productId: number) => void }) {
+function LowStockTable({
+  items,
+  onPick,
+  openId,
+  renderDetails,
+}: {
+  items: LowStockItem[];
+  onPick?: (productId: number) => void;
+  openId?: number | null;
+  renderDetails?: (productId: number) => ReactNode;
+}) {
   if (items.length === 0) return <p className="empty">Nothing is at or below its reorder level.</p>;
   return (
     <div className="table-wrap">
@@ -185,10 +224,18 @@ function LowStockTable({ items, onPick }: { items: LowStockItem[]; onPick?: (pro
         </thead>
         <tbody>
           {items.map((item) => (
-            <tr key={item.productId}>
+            <Fragment key={item.productId}>
+            <tr>
               <td>
                 {onPick ? (
-                  <button className="btn-link" type="button" onClick={() => onPick(item.productId)}>
+                  <button
+                    id={`stock-low-${item.productId}`}
+                    className="btn-link"
+                    type="button"
+                    aria-expanded={openId === item.productId}
+                    aria-controls={openId === item.productId ? `details-low-${item.productId}` : undefined}
+                    onClick={() => onPick(item.productId)}
+                  >
                     {item.name}
                   </button>
                 ) : (
@@ -208,6 +255,12 @@ function LowStockTable({ items, onPick }: { items: LowStockItem[]; onPick?: (pro
               </td>
               <td className="sub">{when(item.asOf)}</td>
             </tr>
+            {openId === item.productId && renderDetails && (
+              <tr className="detail-row" id={`details-low-${item.productId}`}>
+                <td colSpan={5}>{renderDetails(item.productId)}</td>
+              </tr>
+            )}
+            </Fragment>
           ))}
         </tbody>
       </table>
@@ -218,8 +271,21 @@ function LowStockTable({ items, onPick }: { items: LowStockItem[]; onPick?: (pro
 export function Products({ storeId }: { storeId: number }) {
   const products = useLoad(() => api<Product[]>("/api/products"), []);
   const lowStock = useLoad(() => api<LowStockItem[]>("/api/products/low-stock", { query: { storeId } }), [storeId]);
-  const [picked, setPicked] = useState<number | null>(null);
+  // The breakdown opens under the row that was clicked, in the table it was clicked in.
+  const [picked, setPicked] = useState<{ id: number; from: "low" | "all" } | null>(null);
   const [search, setSearch] = useState("");
+  const toggle = (id: number, from: "low" | "all") =>
+    setPicked((current) => (current?.id === id && current.from === from ? null : { id, from }));
+  const details = (id: number, from: "low" | "all") => (
+    <ProductDetails
+      productId={id}
+      storeId={storeId}
+      onClose={() => {
+        setPicked(null);
+        document.getElementById(`stock-${from}-${id}`)?.focus(); // back to the button that opened it
+      }}
+    />
+  );
 
   const filtered = useMemo(() => {
     const term = search.trim().toLowerCase();
@@ -230,13 +296,17 @@ export function Products({ storeId }: { storeId: number }) {
   return (
     <>
       <PageHead eyebrow={STORES[storeId] ?? `Store ${storeId}`} title="Products & stock" lede="Pick a product to see where its units are in this store." />
-      {picked != null && <ProductDetails productId={picked} storeId={storeId} onClose={() => setPicked(null)} />}
       <Card title="Low stock" sub="Lowest first">
         <Loading show={lowStock.loading} />
         <ErrorBox text={lowStock.error} />
         {lowStock.data && (
           <>
-            <LowStockTable items={[...lowStock.data].sort((a, b) => a.available - b.available)} onPick={setPicked} />
+            <LowStockTable
+              items={[...lowStock.data].sort((a, b) => a.available - b.available)}
+              onPick={(id) => toggle(id, "low")}
+              openId={picked?.from === "low" ? picked.id : null}
+              renderDetails={(id) => details(id, "low")}
+            />
           </>
         )}
       </Card>
@@ -268,7 +338,8 @@ export function Products({ storeId }: { storeId: number }) {
               </thead>
               <tbody>
                 {filtered.map((product) => (
-                  <tr key={product.id}>
+                  <Fragment key={product.id}>
+                  <tr>
                     <td>
                       {product.name}
                       <div className="code">{product.sku}</div>
@@ -276,11 +347,24 @@ export function Products({ storeId }: { storeId: number }) {
                     <td className="num">{money(product.price)}</td>
                     <td>{product.isEssential ? "Yes" : "No"}</td>
                     <td className="num">
-                      <button className="btn btn-ghost btn-sm" type="button" onClick={() => setPicked(product.id)}>
-                        View stock
+                      <button
+                        id={`stock-all-${product.id}`}
+                        className="btn btn-ghost btn-sm"
+                        type="button"
+                        aria-expanded={picked?.from === "all" && picked.id === product.id}
+                        aria-controls={picked?.from === "all" && picked.id === product.id ? `details-all-${product.id}` : undefined}
+                        onClick={() => toggle(product.id, "all")}
+                      >
+                        {picked?.from === "all" && picked.id === product.id ? "Hide stock" : "View stock"}
                       </button>
                     </td>
                   </tr>
+                  {picked?.from === "all" && picked.id === product.id && (
+                    <tr className="detail-row" id={`details-all-${product.id}`}>
+                      <td colSpan={4}>{details(product.id, "all")}</td>
+                    </tr>
+                  )}
+                  </Fragment>
                 ))}
               </tbody>
             </table>
@@ -293,7 +377,12 @@ export function Products({ storeId }: { storeId: number }) {
 
 function ProductDetails({ productId, storeId, onClose }: { productId: number; storeId: number; onClose: () => void }) {
   const { data, error, loading } = useLoad(() => api<Details>(`/api/products/${productId}/details`, { query: { storeId } }), [productId, storeId]);
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!loading) box.current?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+  }, [loading]);
   return (
+    <div ref={box}>
     <Card
       title={data ? data.name : "Product stock"}
       sub={data ? `${data.sku} · ${STORES[storeId] ?? `store ${storeId}`} · as of ${when(data.asOf)}` : undefined}
@@ -308,6 +397,11 @@ function ProductDetails({ productId, storeId, onClose }: { productId: number; st
       {data && (
         <>
           <Freshness status={data.dataStatus} asOf={data.asOf} />
+          {data.promotion && (
+            <Banner tone="good">
+              <strong>On promotion in this store: {data.promotion.label}</strong>, until {day(data.promotion.endDate)}. The shelf price is unchanged.
+            </Banner>
+          )}
           {data.absent && <Banner tone="warning">This product was missing from the last inventory file, so its stock is counted as zero.</Banner>}
           <div className="kpis">
             <Tile label="Available" value={count(data.available)} />
@@ -331,6 +425,7 @@ function ProductDetails({ productId, storeId, onClose }: { productId: number; st
         </>
       )}
     </Card>
+    </div>
   );
 }
 
@@ -338,10 +433,22 @@ export function Reconciliation({ storeId }: { storeId: number }) {
   const yesterday = daysAgo(1);
   const [date, setDate] = useState(yesterday);
   const [asked, setAsked] = useState(yesterday);
-  const { data, error, loading } = useLoad(() => api<ReconciliationResult>(`/api/stores/${storeId}/reconciliation`, { query: { date: asked } }), [storeId, asked]);
-  const pick = (value: string) => {
+  const { data, error, loading, reload } = useLoad(() => api<ReconciliationResult>(`/api/stores/${storeId}/reconciliation`, { query: { date: asked } }), [storeId, asked]);
+  const detail = useRef<HTMLDivElement>(null);
+  const [flash, setFlash] = useState(0);
+  // The day detail sits below the charts, often out of view: bring it on screen, focus it and flash it,
+  // so opening a day always visibly does something.
+  const show = () => {
+    const reduce = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    detail.current?.scrollIntoView({ block: "start", behavior: reduce ? "auto" : "smooth" });
+    detail.current?.focus({ preventScroll: true });
+    setFlash((n) => n + 1);
+  };
+  const open = (value: string) => {
     setDate(value);
-    setAsked(value);
+    if (value === asked) reload(); // same day again: fetch it fresh rather than do nothing
+    else setAsked(value);
+    show();
   };
 
   return (
@@ -353,20 +460,22 @@ export function Reconciliation({ storeId }: { storeId: number }) {
       />
       <div className="grid-2">
         <Card title="Stock balance (BAL), last 28 days" sub="Click a day to open it below.">
-          <ReconciliationTrend storeId={storeId} days={28} field="balVariance" title="Stock balance variance per day, last 28 days" onPick={pick} selected={asked} />
+          <ReconciliationTrend storeId={storeId} days={28} field="balVariance" title="Stock balance variance per day, last 28 days" onPick={open} selected={asked} />
         </Card>
         <Card title="Returns awaiting check (RAC), last 28 days" sub="Returns received but not yet moved to stock or sent to the vendor.">
-          <ReconciliationTrend storeId={storeId} days={28} field="racVariance" title="Returns variance per day, last 28 days" onPick={pick} selected={asked} />
+          <ReconciliationTrend storeId={storeId} days={28} field="racVariance" title="Returns variance per day, last 28 days" onPick={open} selected={asked} />
         </Card>
       </div>
+      <div ref={detail} tabIndex={-1} className={flash ? "flash" : undefined} aria-label="Day detail" style={{ scrollMarginTop: 16, outline: "none" }}>
       <Card
+        key={flash /* a new key replays the highlight */}
         title={data ? `Day detail: ${day(data.businessDate)}` : "Day detail"}
         actions={
           <form
             className="row"
             onSubmit={(event: FormEvent) => {
               event.preventDefault();
-              setAsked(date);
+              open(date);
             }}
           >
             <label>
@@ -385,22 +494,162 @@ export function Reconciliation({ storeId }: { storeId: number }) {
           (data.status === "NO_DATA" ? (
             <Banner tone="critical">No start-of-day and end-of-day snapshots for this date, so there is nothing to reconcile.</Banner>
           ) : (
-            <div className="kpis">
-              <Tile label="Result" value={<Status value={data.status} />} />
-              <Tile label="Expected end-of-day stock" value={count(data.expectedEodBal)} />
-              <Tile label="Stock variance" value={signedCount(data.balVariance)} note={data.balVariance ? (data.balVariance < 0 ? "units missing" : "extra units") : "balanced"} />
-              <Tile label="Returns variance" value={signedCount(data.racVariance)} />
-              <Tile label="Overnight change" value={signedCount(data.overnightGap)} note="stock added between days" />
+            <div style={{ display: "grid", gap: 18 }}>
+              <div className="kpis">
+                <Tile label="Result" value={<Status value={data.status} />} />
+                <Tile label="Stock variance" value={signedCount(data.balVariance)} note={data.balVariance ? (data.balVariance < 0 ? "units missing" : "extra units") : "balanced"} />
+                <Tile label="Returns variance" value={signedCount(data.racVariance)} note={data.racVariance ? "returns not where expected" : "balanced"} />
+                <Tile label="Overnight change" value={signedCount(data.overnightGap)} note="stock added between days" />
+              </div>
+              {data.components && <DayBreakdown day={data} />}
+              {data.products && <ProductsOffBalance products={data.products} />}
             </div>
           ))}
       </Card>
+      </div>
     </>
+  );
+}
+
+/** The reconciliation formula with this day's numbers, one line per step, for stock and for returns. */
+function DayBreakdown({ day: d }: { day: ReconciliationResult }) {
+  const c = d.components!;
+  return (
+    <div className="grid-2">
+      <Formula
+        title="Stock (BAL)"
+        steps={[
+          ["Start of day", c.sodBal, ""],
+          ["Confirmed orders", c.confirmed, "−"],
+          ["Customer cancels after confirmation", c.customerCancelled, "+"],
+          ["Good returns moved back to stock", c.goodReturnsMoved, "+"],
+        ]}
+        expected={d.expectedEodBal!}
+        actual={c.eodBal}
+        variance={d.balVariance!}
+      />
+      <Formula
+        title="Returns awaiting check (RAC)"
+        steps={[
+          ["Start of day", c.sodRac, ""],
+          ["Returns received", c.returnsReceived, "+"],
+          ["Good returns moved back to stock", c.goodReturnsMoved, "−"],
+          ["Bad returns sent to the vendor", c.badReturnsSent, "−"],
+        ]}
+        expected={c.expectedEodRac}
+        actual={c.eodRac}
+        variance={d.racVariance!}
+      />
+    </div>
+  );
+}
+
+function Formula({ title, steps, expected, actual, variance }: { title: string; steps: [string, number, string][]; expected: number; actual: number; variance: number }) {
+  return (
+    <table aria-label={`${title}: how the expected end-of-day count is worked out`}>
+      <caption style={{ textAlign: "left", fontWeight: 600, paddingBottom: 6 }}>{title}</caption>
+      <tbody>
+        {steps.map(([label, value, sign]) => (
+          <tr key={label}>
+            <td>
+              {sign && <span aria-hidden="true">{sign} </span>}
+              {label}
+              {sign && <span className="sr-only">{sign === "+" ? " (added)" : " (subtracted)"}</span>}
+            </td>
+            <td className="num">{full(value)}</td>
+          </tr>
+        ))}
+        <tr>
+          <td>
+            <strong>= Expected end of day</strong>
+          </td>
+          <td className="num">
+            <strong>{full(expected)}</strong>
+          </td>
+        </tr>
+        <tr>
+          <td>Actual end of day (snapshot)</td>
+          <td className="num">{full(actual)}</td>
+        </tr>
+        <tr>
+          <td>
+            <strong>Variance</strong> <span className="sub">actual − expected</span>
+          </td>
+          <td className="num">
+            <strong>{signedCount(variance)}</strong>
+          </td>
+        </tr>
+      </tbody>
+    </table>
+  );
+}
+
+/** Products whose own numbers do not add up for the day, largest loss first. */
+function ProductsOffBalance({ products }: { products: ProductOffBalance[] }) {
+  if (products.length === 0) {
+    return (
+      <Banner tone="good">
+        <strong>Every product adds up.</strong> No product's start, orders, cancels and returns differ from its end-of-day count.
+      </Banner>
+    );
+  }
+  return (
+    <div style={{ display: "grid", gap: 8 }}>
+      <h3 style={{ fontSize: "0.95rem" }}>
+        Products off balance <span className="sub">({full(products.length)}, largest loss first)</span>
+      </h3>
+      <div className="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Product</th>
+              <th className="num">Start</th>
+              <th className="num">− Confirmed</th>
+              <th className="num">+ Cancels</th>
+              <th className="num">+ Moved back</th>
+              <th className="num">Expected</th>
+              <th className="num">Actual</th>
+              <th className="num">Stock diff.</th>
+              <th className="num">Returns diff.</th>
+            </tr>
+          </thead>
+          <tbody>
+            {products.map((p) => (
+              <tr key={p.productId}>
+                <td>
+                  {p.name ?? `Product ${p.productId}`}
+                  <div className="code">{p.sku}</div>
+                </td>
+                {p.missing ? (
+                  <td colSpan={8}>
+                    <Status value="NO_DATA" /> <span className="sub">No {p.missing === "SOD" ? "start-of-day" : "end-of-day"} snapshot for this product, so it cannot be checked.</span>
+                  </td>
+                ) : (
+                  <>
+                    <td className="num">{full(p.sodBal)}</td>
+                    <td className="num">{full(p.confirmed)}</td>
+                    <td className="num">{full(p.customerCancelled)}</td>
+                    <td className="num">{full(p.goodReturnsMoved)}</td>
+                    <td className="num">{full(p.expectedEodBal)}</td>
+                    <td className="num">{full(p.eodBal)}</td>
+                    <td className="num">
+                      <strong>{signedCount(p.balVariance)}</strong>
+                    </td>
+                    <td className="num">{signedCount(p.racVariance)}</td>
+                  </>
+                )}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </div>
   );
 }
 
 function signedCount(value: number | null): string {
   if (value == null) return "–";
-  return value > 0 ? `+${count(value)}` : count(value);
+  return value > 0 ? `+${full(value)}` : full(value);
 }
 
 export function Fulfillment({ storeId }: { storeId: number }) {

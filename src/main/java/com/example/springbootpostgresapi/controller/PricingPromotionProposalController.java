@@ -31,13 +31,13 @@ public class PricingPromotionProposalController {
     @GetMapping("/proposals")
     @PreAuthorize("hasAnyRole('ADMIN','STORE_MANAGER','USER','REVIEWER')")
     public List<PricingPromotionProposal> listProposals(Authentication authentication) {
-        return pricingPromotionProposalService.listAll(storeAccessService.scopeOrNull(authentication));
+        return pricingPromotionProposalService.listAll(storeAccessService.scope(authentication));
     }
 
     @GetMapping("/proposals/pending")
     @PreAuthorize("hasAnyRole('ADMIN','REVIEWER')")
     public List<PricingPromotionProposal> listPendingProposals(Authentication authentication) {
-        return pricingPromotionProposalService.listPendingReviews(storeAccessService.scopeOrNull(authentication));
+        return pricingPromotionProposalService.listPendingReviews(storeAccessService.scope(authentication));
     }
 
     @GetMapping("/proposals/suggestions")
@@ -57,7 +57,7 @@ public class PricingPromotionProposalController {
     public ResponseEntity<PricingPromotionProposal> createProposal(@Valid @RequestBody CreateProposalRequest request,
                                                                      Authentication authentication) {
         Long store = storeAccessService.resolveStore(authentication, request.storeId());
-        PricingPromotionProposal created = pricingPromotionProposalService.createProposal(request, store, authentication.getName(),
+        PricingPromotionProposal created = pricingPromotionProposalService.createProposal(request, storeAccessService.scope(authentication).organizationId(), store, authentication.getName(),
                 authentication.getAuthorities().iterator().next().getAuthority().replace("ROLE_", ""));
         return ResponseEntity.created(URI.create("/api/proposals/" + created.getId())).body(created);
     }
@@ -66,12 +66,12 @@ public class PricingPromotionProposalController {
     @PreAuthorize("hasAnyRole('ADMIN','REVIEWER')")
     public PricingPromotionProposal reviewProposal(@PathVariable Long id, @Valid @RequestBody ReviewProposalRequest request,
                                                Authentication authentication) {
-        return pricingPromotionProposalService.reviewProposal(id, request, storeAccessService.scopeOrNull(authentication), authentication.getName());
+        return pricingPromotionProposalService.reviewProposal(id, request, storeAccessService.scope(authentication), authentication.getName());
     }
 
     @PostMapping("/proposals/{id}/apply")
     @PreAuthorize("hasRole('ADMIN')")
     public PricingPromotionProposal applyProposal(@PathVariable Long id, Authentication authentication) {
-        return pricingPromotionProposalService.applyProposal(id, storeAccessService.scopeOrNull(authentication), authentication.getName());
+        return pricingPromotionProposalService.applyProposal(id, storeAccessService.scope(authentication), authentication.getName());
     }
 }

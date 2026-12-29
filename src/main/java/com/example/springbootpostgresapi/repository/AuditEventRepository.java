@@ -7,7 +7,7 @@ import org.springframework.stereotype.Repository;
 
 @Repository
 public interface AuditEventRepository extends JpaRepository<AuditEvent, Long> {
-    List<AuditEvent> findTop200ByOrderByOccurredAtDesc();
+    List<AuditEvent> findTop200ByOrganizationIdOrderByOccurredAtDesc(Long organizationId);
 
     List<AuditEvent> findTop200ByStoreIdOrderByOccurredAtDesc(Long storeId);
 }

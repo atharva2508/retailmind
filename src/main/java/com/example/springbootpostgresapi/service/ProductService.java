@@ -19,23 +19,24 @@ public class ProductService {
     private final ProductRepository productRepository;
     private final AuditEventService auditEventService;
 
-    public List<Product> getAllProducts() {
-        return productRepository.findAll();
+    public List<Product> getAllProducts(Long organizationId) {
+        return productRepository.findByOrganizationIdOrderById(organizationId);
     }
 
-    public Product getProductById(Long id) {
-        return productRepository.findById(id)
+    public Product getProductById(Long id, Long organizationId) {
+        return productRepository.findByIdAndOrganizationId(id, organizationId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Product not found"));
     }
 
     @Transactional
-    public Product createProduct(CreateProductRequest request, String actor) {
+    public Product createProduct(CreateProductRequest request, Long organizationId, String actor) {
         String sku = request.sku().trim().toUpperCase();
-        if (productRepository.existsBySkuIgnoreCase(sku)) {
+        if (productRepository.existsByOrganizationIdAndSkuIgnoreCase(organizationId, sku)) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "SKU already exists");
         }
 
         Product product = Product.builder()
+                .organizationId(organizationId)
                 .sku(sku)
                 .name(request.name())
                 .description(request.description())
@@ -46,13 +47,13 @@ public class ProductService {
                 .build();
 
         Product saved = productRepository.save(product);
-        auditEventService.log("CREATE", "PRODUCT", saved.getId(), null, actor, "Created SKU " + saved.getSku() + " at price " + saved.getPrice());
+        auditEventService.log(organizationId, "CREATE", "PRODUCT", saved.getId(), null, actor, "Created SKU " + saved.getSku() + " at price " + saved.getPrice());
         return saved;
     }
 
     @Transactional
-    public Product updateProduct(Long id, UpdateProductRequest request, String actor) {
-        Product existingProduct = getProductById(id);
+    public Product updateProduct(Long id, UpdateProductRequest request, Long organizationId, String actor) {
+        Product existingProduct = getProductById(id, organizationId);
 
         // Price changes need review: create a pricing proposal instead.
         if (existingProduct.getPrice().compareTo(request.price()) != 0) {
@@ -60,7 +61,7 @@ public class ProductService {
         }
 
         String sku = request.sku().trim().toUpperCase();
-        if (!existingProduct.getSku().equalsIgnoreCase(sku) && productRepository.existsBySkuIgnoreCase(sku)) {
+        if (!existingProduct.getSku().equalsIgnoreCase(sku) && productRepository.existsByOrganizationIdAndSkuIgnoreCase(organizationId, sku)) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "SKU already exists");
         }
 
@@ -72,19 +73,19 @@ public class ProductService {
         existingProduct.setDefaultReorderThreshold(existingProduct.getDefaultReorderThreshold() != null ? existingProduct.getDefaultReorderThreshold() : 0);
 
         Product saved = productRepository.save(existingProduct);
-        auditEventService.log("UPDATE", "PRODUCT", saved.getId(), null, actor, "Updated SKU " + saved.getSku());
+        auditEventService.log(organizationId, "UPDATE", "PRODUCT", saved.getId(), null, actor, "Updated SKU " + saved.getSku());
         return saved;
     }
 
     @Transactional
-    public void deleteProduct(Long id, String actor) {
-        Product product = getProductById(id);
+    public void deleteProduct(Long id, Long organizationId, String actor) {
+        Product product = getProductById(id, organizationId);
         try {
             productRepository.delete(product);
             productRepository.flush();
         } catch (DataIntegrityViolationException e) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "Product has inventory or order history and cannot be deleted");
         }
-        auditEventService.log("DELETE", "PRODUCT", id, null, actor, "Deleted SKU " + product.getSku());
+        auditEventService.log(organizationId, "DELETE", "PRODUCT", id, null, actor, "Deleted SKU " + product.getSku());
     }
 }

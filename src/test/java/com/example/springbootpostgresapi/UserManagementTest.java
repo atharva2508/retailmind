@@ -63,10 +63,10 @@ class UserManagementTest {
     }
 
     @Test
-    void adminGivesASelfRegisteredUserAStoreAndARoleAtOnce() throws Exception {
-        String token = json(mockMvc.perform(post("/api/auth/register").contentType(MediaType.APPLICATION_JSON)
-                .content(objectMapper.writeValueAsString(Map.of("username", "walk.in", "email", "walk.in@example.com", "password", PASSWORD))))
-                .andExpect(status().isCreated())).get("accessToken").asText();
+    void adminGivesAUserWithoutAStoreAStoreAndARoleAtOnce() throws Exception {
+        create(admin(), "walk.in", "ROLE_USER", 1L).andExpect(status().isCreated());
+        String token = firstLogin("walk.in").get("accessToken").asText();
+        jdbc.update("update app_users set store_id = null where username = 'walk.in'"); // as accounts from before organizations can be
         call(get("/api/dashboard/summary"), token).andExpect(status().isForbidden());
 
         long id = idOf("walk.in");

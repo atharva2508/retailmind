@@ -41,11 +41,11 @@ public class ActivityImportService {
     private final ReturnLineRepository returnLineRepository;
 
     @Transactional
-    public Map<String, Object> importOrders(ActivityImportRequest<OrderRow> request, String actor) {
-        InventoryImportService.FileHeader file = inventoryImportService.openFile(request.storeId(), "ORDERS", request.asOf(), request.fileName());
+    public Map<String, Object> importOrders(ActivityImportRequest<OrderRow> request, Long organizationId, String actor) {
+        InventoryImportService.FileHeader file = inventoryImportService.openFile(organizationId, request.storeId(), "ORDERS", request.asOf(), request.fileName());
         List<OrderRow> rows = request.rows();
         requireUnique(rows, row -> label(row.orderId(), row.lineNo()));
-        Map<String, Product> products = productsBySku(rows.stream().map(row -> sku(row.sku())).collect(Collectors.toSet()));
+        Map<String, Product> products = productsBySku(organizationId, rows.stream().map(row -> sku(row.sku())).collect(Collectors.toSet()));
         Map<String, OrderLine> existing = orderLineRepository.findByStoreIdAndOrderIdIn(file.store().getId(),
                         rows.stream().map(row -> row.orderId().trim()).collect(Collectors.toSet())).stream()
                 .collect(Collectors.toMap(line -> label(line.getOrderId(), line.getLineNo()), Function.identity()));
@@ -94,11 +94,11 @@ public class ActivityImportService {
     }
 
     @Transactional
-    public Map<String, Object> importReturns(ActivityImportRequest<ReturnRow> request, String actor) {
-        InventoryImportService.FileHeader file = inventoryImportService.openFile(request.storeId(), "RETURNS", request.asOf(), request.fileName());
+    public Map<String, Object> importReturns(ActivityImportRequest<ReturnRow> request, Long organizationId, String actor) {
+        InventoryImportService.FileHeader file = inventoryImportService.openFile(organizationId, request.storeId(), "RETURNS", request.asOf(), request.fileName());
         List<ReturnRow> rows = request.rows();
         requireUnique(rows, row -> label(row.returnId(), row.lineNo()));
-        Map<String, Product> products = productsBySku(rows.stream().map(row -> sku(row.sku())).collect(Collectors.toSet()));
+        Map<String, Product> products = productsBySku(organizationId, rows.stream().map(row -> sku(row.sku())).collect(Collectors.toSet()));
         Map<String, ReturnLine> existing = returnLineRepository.findByStoreIdAndReturnIdIn(file.store().getId(),
                         rows.stream().map(row -> row.returnId().trim()).collect(Collectors.toSet())).stream()
                 .collect(Collectors.toMap(line -> label(line.getReturnId(), line.getLineNo()), Function.identity()));
@@ -226,8 +226,8 @@ public class ActivityImportService {
         }
     }
 
-    private Map<String, Product> productsBySku(Set<String> skus) {
-        Map<String, Product> products = productRepository.findAll().stream()
+    private Map<String, Product> productsBySku(Long organizationId, Set<String> skus) {
+        Map<String, Product> products = productRepository.findByOrganizationIdOrderById(organizationId).stream()
                 .collect(Collectors.toMap(product -> product.getSku().toUpperCase(), Function.identity(), (first, twin) -> first));
         List<String> unknown = skus.stream().filter(sku -> !products.containsKey(sku)).sorted().toList();
         if (!unknown.isEmpty()) {

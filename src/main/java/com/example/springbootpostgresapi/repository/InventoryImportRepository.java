@@ -7,7 +7,7 @@ import org.springframework.stereotype.Repository;
 
 @Repository
 public interface InventoryImportRepository extends JpaRepository<InventoryImport, Long> {
-    List<InventoryImport> findAllByOrderByReceivedAtDesc();
+    List<InventoryImport> findByStoreIdInOrderByReceivedAtDesc(java.util.Collection<Long> storeIds);
 
     boolean existsByStoreIdAndSnapshotTypeAndAsOfAndChecksum(Long storeId, String snapshotType, java.time.LocalDate asOf, String checksum);
 }

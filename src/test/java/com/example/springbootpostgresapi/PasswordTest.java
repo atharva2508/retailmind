@@ -122,13 +122,13 @@ class PasswordTest {
         change(signIn("easy.guess", TEMPORARY).get("accessToken").asText(), TEMPORARY, "easy.guess").andExpect(status().isBadRequest());
         reset(admin(), id, "easy.guess").andExpect(status().isBadRequest());
         // An email longer than its column is a clear 400 as well.
-        mockMvc.perform(body(post("/api/auth/register"), Map.of("username", "long.mail", "email", "a@" + ("b".repeat(60) + ".").repeat(5) + "com", "password", OWN)))
+        mockMvc.perform(body(post("/api/auth/register"), Map.of("username", "long.mail", "email", "a@" + ("b".repeat(60) + ".").repeat(5) + "com", "password", OWN, "organizationName", "Org", "storeCode", "MAIN", "storeName", "Shop")))
                 .andExpect(status().isBadRequest()).andExpect(jsonPath("$.fields.email").exists());
         signIn("easy.guess", TEMPORARY); // refused changes changed nothing
     }
 
     private ResultActions register(String username, String password) throws Exception {
-        return mockMvc.perform(body(post("/api/auth/register"), Map.of("username", username, "email", username + "@example.com", "password", password)));
+        return mockMvc.perform(body(post("/api/auth/register"), Map.of("username", username, "email", username + "@example.com", "password", password, "organizationName", "Org", "storeCode", "MAIN", "storeName", "Shop")));
     }
 
     @Test
@@ -174,7 +174,7 @@ class PasswordTest {
     @Test
     void existingAndSelfRegisteredAccountsAreNotForcedToChange() throws Exception {
         assertFalse(signIn("user", "user123").get("mustChangePassword").asBoolean());
-        mockMvc.perform(body(post("/api/auth/register"), Map.of("username", "chose.own", "email", "chose.own@example.com", "password", OWN)))
+        mockMvc.perform(body(post("/api/auth/register"), Map.of("username", "chose.own", "email", "chose.own@example.com", "password", OWN, "organizationName", "Org", "storeCode", "MAIN", "storeName", "Shop")))
                 .andExpect(status().isCreated()).andExpect(jsonPath("$.mustChangePassword", is(false)));
     }
 

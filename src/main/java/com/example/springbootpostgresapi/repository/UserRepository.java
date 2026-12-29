@@ -17,13 +17,13 @@ public interface UserRepository extends JpaRepository<User, Long> {
 
     Optional<User> findByEmail(String email);
 
-    List<User> findByActiveTrueOrderByUsername();
+    List<User> findByActiveTrueAndOrganizationIdOrderByUsername(Long organizationId);
 
     List<User> findByActiveTrueAndStoreIdOrderByUsername(Long storeId);
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)
-    @Query("select u from User u where u.active = true and u.role = 'ROLE_ADMIN' order by u.id")
-    List<User> lockActiveAdmins();
+    @Query("select u from User u where u.active = true and u.role = 'ROLE_ADMIN' and u.organizationId = :organizationId order by u.id")
+    List<User> lockActiveAdmins(@Param("organizationId") Long organizationId);
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select u from User u where u.active = true and u.username = :username")

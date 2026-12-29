@@ -295,7 +295,7 @@ public class InventoryService {
     }
 
     public Map<String, Object> getProductDetails(Long productId, Long storeId) {
-        Product product = productRepository.findById(productId)
+        Product product = productRepository.findByIdAndOrganizationId(productId, requireStore(storeId).getOrganizationId())
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Product not found: " + productId));
 
         StockSnapshot snapshot = latestSnapshot(storeId, productId);

@@ -24,6 +24,9 @@ import org.springframework.test.web.servlet.ResultActions;
 class McpEndpointTest {
 
     @Autowired
+    private org.springframework.jdbc.core.JdbcTemplate jdbc;
+
+    @Autowired
     private MockMvc mockMvc;
 
     @Autowired
@@ -105,8 +108,9 @@ class McpEndpointTest {
 
         String name = "mcp" + System.nanoTime();
         String registered = mockMvc.perform(post("/api/auth/register").contentType(MediaType.APPLICATION_JSON)
-                        .content(objectMapper.writeValueAsString(Map.of("username", name, "email", name + "@x.test", "password", "secret123"))))
+                        .content(objectMapper.writeValueAsString(Map.of("username", name, "email", name + "@x.test", "password", "secret123", "organizationName", "Org", "storeCode", "MAIN", "storeName", "Shop"))))
                 .andReturn().getResponse().getContentAsString();
+        jdbc.update("update app_users set role = 'ROLE_USER', store_id = null where username = ?", name);
         rpc(objectMapper.readTree(registered).get("accessToken").asText(), "{\"jsonrpc\":\"2.0\",\"id\":9,\"method\":\"tools/list\"}")
                 .andExpect(status().isForbidden());
     }

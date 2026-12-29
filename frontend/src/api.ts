@@ -89,6 +89,18 @@ export async function login(username: string, password: string): Promise<Session
   return keep(await response.json());
 }
 
+/** Creates an organization, its first store and its admin, and signs that admin in. */
+export async function signUp(form: { organizationName: string; storeName: string; storeCode: string; username: string; email: string; password: string }): Promise<Session> {
+  const response = await fetch("/api/auth/register", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(form),
+  });
+  if (response.status === 429) throw new ApiError(429, "Too many sign-ups from this address. Try again in an hour.");
+  if (!response.ok) throw await toError(response);
+  return keep(await response.json());
+}
+
 // One refresh at a time. A refresh token works once: the server treats a second use as theft and ends the
 // session. Startup (run twice by React in dev), parallel 401s and retries must all share one request.
 let refreshing: Promise<Session | null> | null = null;

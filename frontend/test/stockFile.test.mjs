@@ -1,7 +1,9 @@
 // Run with: npm test (Node's own test runner, no extra package)
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { byDay, ORDER_COLUMNS, parseFileName, parseOrders, parseReturns, parseRows, templateCsv } from "../src/stockFile.ts";
+import { byDay, ORDER_COLUMNS, parseFileName, parseOrders, parseReturns, parseRows, STORE_CODES, templateCsv } from "../src/stockFile.ts";
+
+Object.assign(STORE_CODES, { 1: "MAIN", 2: "NORTH", 3: "SOUTH" });
 
 test("the file name gives the store, day and snapshot type", () => {
   assert.deepEqual(parseFileName("MAIN_20261212_SOD.csv"), { storeId: 1, asOf: "2026-12-12", snapshotType: "SOD" });

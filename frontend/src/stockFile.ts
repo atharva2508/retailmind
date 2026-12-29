@@ -1,7 +1,8 @@
 // Reads the daily files: MAIN_20261212_SOD.csv (stock), and the same name ending in EOD, ORDERS or RETURNS.
 // Only the shape is checked here, to give a clear message before sending. The API checks everything again.
 
-export const STORE_CODES: Record<number, string> = { 1: "MAIN", 2: "NORTH", 3: "SOUTH" };
+/** Code of each store the signed-in person can use. Filled by App when they sign in. */
+export const STORE_CODES: Record<number, string> = {};
 
 const STOCK_COLUMNS = ["sku", "bal", "aud", "rac", "held"];
 export const ORDER_COLUMNS = ["order_id", "line_no", "sku", "qty_ordered", "qty_confirmed", "qty_cancelled", "qty_shipped", "cancel_reason", "created_at", "confirmed_at", "cancelled_at", "shipped_at"];

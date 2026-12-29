@@ -41,14 +41,12 @@ public class PricingPromotionProposalService {
     private static final BigDecimal HUNDRED = BigDecimal.valueOf(100);
     private static final BigDecimal MAX_PRICE = new BigDecimal("99999999.99");
 
-    public List<PricingPromotionProposal> listAll(Long scope) {
-        return scope == null ? proposalRepository.findAllByOrderByCreatedAtDesc()
-                : proposalRepository.findByStoreIdOrderByCreatedAtDesc(scope);
+    public List<PricingPromotionProposal> listAll(StoreAccessService.Scope scope) {
+        return proposalRepository.findByStoreIdInOrderByCreatedAtDesc(scope.storeIds());
     }
 
-    public List<PricingPromotionProposal> listPendingReviews(Long scope) {
-        return scope == null ? proposalRepository.findByStatusOrderByCreatedAtDesc("PENDING_REVIEW")
-                : proposalRepository.findByStatusAndStoreIdOrderByCreatedAtDesc("PENDING_REVIEW", scope);
+    public List<PricingPromotionProposal> listPendingReviews(StoreAccessService.Scope scope) {
+        return proposalRepository.findByStatusAndStoreIdInOrderByCreatedAtDesc("PENDING_REVIEW", scope.storeIds());
     }
 
     public List<PricingPromotionProposal> suggestDiscounts(Long storeId) {
@@ -72,9 +70,9 @@ public class PricingPromotionProposalService {
     }
 
     @Transactional
-    public PricingPromotionProposal createProposal(CreateProposalRequest request, Long storeId, String actor, String creatorType) {
+    public PricingPromotionProposal createProposal(CreateProposalRequest request, Long organizationId, Long storeId, String actor, String creatorType) {
         String sku = request.targetSku().trim().toUpperCase(); // SKUs are stored upper case
-        Product product = productRepository.findBySku(sku)
+        Product product = productRepository.findByOrganizationIdAndSku(organizationId, sku)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.BAD_REQUEST, "Unknown product SKU: " + sku));
         String values = request.proposedValues() == null || request.proposedValues().isBlank() ? "{}" : request.proposedValues();
         String type = normalizeProposalType(request.proposalType());
@@ -105,12 +103,12 @@ public class PricingPromotionProposalService {
                 .build();
 
         PricingPromotionProposal saved = proposalRepository.save(proposal);
-        auditEventService.log("CREATE", "PRICING_PROPOSAL", saved.getId(), storeId, actor, "Proposal created for SKU " + sku);
+        auditEventService.log(organizationId, "CREATE", "PRICING_PROPOSAL", saved.getId(), storeId, actor, "Proposal created for SKU " + sku);
         return saved;
     }
 
     @Transactional
-    public PricingPromotionProposal reviewProposal(Long proposalId, ReviewProposalRequest request, Long scope, String actor) {
+    public PricingPromotionProposal reviewProposal(Long proposalId, ReviewProposalRequest request, StoreAccessService.Scope scope, String actor) {
         PricingPromotionProposal proposal = proposalRepository.findById(proposalId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Proposal not found: " + proposalId));
         requireInScope(proposal, scope);
@@ -130,12 +128,12 @@ public class PricingPromotionProposalService {
         proposal.setReviewComment(request.reviewComment() == null || request.reviewComment().isBlank() ? "No comment provided." : request.reviewComment());
         proposal.setDecidedAt(LocalDateTime.now());
         PricingPromotionProposal saved = saveOrConflict(proposal);
-        auditEventService.log("REVIEW", "PRICING_PROPOSAL", saved.getId(), saved.getStoreId(), actor, "Decision: " + saved.getStatus());
+        auditEventService.log(scope.organizationId(), "REVIEW", "PRICING_PROPOSAL", saved.getId(), saved.getStoreId(), actor, "Decision: " + saved.getStatus());
         return saved;
     }
 
     @Transactional
-    public PricingPromotionProposal applyProposal(Long proposalId, Long scope, String actor) {
+    public PricingPromotionProposal applyProposal(Long proposalId, StoreAccessService.Scope scope, String actor) {
         PricingPromotionProposal proposal = proposalRepository.findById(proposalId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Proposal not found: " + proposalId));
         requireInScope(proposal, scope);
@@ -144,8 +142,8 @@ public class PricingPromotionProposalService {
         requireNotExpired(proposal);
         // Rows created before these fields existed have nulls: fall back to the SKU and skip the price check.
         Product product = (proposal.getTargetProductId() != null
-                ? productRepository.findById(proposal.getTargetProductId())
-                : productRepository.findBySku(proposal.getTargetSku()))
+                ? productRepository.findByIdAndOrganizationId(proposal.getTargetProductId(), scope.organizationId())
+                : productRepository.findByOrganizationIdAndSku(scope.organizationId(), proposal.getTargetSku()))
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.CONFLICT, "Product no longer exists: " + proposal.getTargetSku()));
         if (!product.getSku().equals(proposal.getTargetSku())) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "Product SKU changed since the proposal was created");
@@ -159,13 +157,13 @@ public class PricingPromotionProposalService {
         }
         BigDecimal price = newPrice(product, proposal.getProposedValues());
 
-        // ponytail: product price is global, not per store; per-store pricing needs its own table.
+        // ponytail: one price for the whole organization, not per store; per-store pricing needs its own table.
         product.setPrice(price);
         productRepository.save(product);
         proposal.setStatus("APPLIED");
         proposal.setAppliedAt(LocalDateTime.now());
         PricingPromotionProposal saved = saveOrConflict(proposal);
-        auditEventService.log("APPLY", "PRICING_PROPOSAL", saved.getId(), saved.getStoreId(), actor,
+        auditEventService.log(product.getOrganizationId(), "APPLY", "PRICING_PROPOSAL", saved.getId(), saved.getStoreId(), actor,
                 "Price of SKU " + saved.getTargetSku() + " changed " + oldPrice + " -> " + price);
         return saved;
     }
@@ -218,7 +216,7 @@ public class PricingPromotionProposalService {
         proposal.setStatus("APPLIED");
         proposal.setAppliedAt(LocalDateTime.now());
         PricingPromotionProposal saved = saveOrConflict(proposal);
-        auditEventService.log("APPLY", "PRICING_PROPOSAL", saved.getId(), saved.getStoreId(), actor,
+        auditEventService.log(product.getOrganizationId(), "APPLY", "PRICING_PROPOSAL", saved.getId(), saved.getStoreId(), actor,
                 "Promotion '" + deal.label() + "' on SKU " + saved.getTargetSku() + " from " + deal.startDate() + " to " + deal.endDate());
         return saved;
     }
@@ -302,8 +300,8 @@ public class PricingPromotionProposalService {
         }
     }
 
-    private void requireInScope(PricingPromotionProposal proposal, Long scope) {
-        if (scope != null && !scope.equals(proposal.getStoreId())) {
+    private void requireInScope(PricingPromotionProposal proposal, StoreAccessService.Scope scope) {
+        if (!scope.storeIds().contains(proposal.getStoreId())) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Proposal not found: " + proposal.getId());
         }
     }

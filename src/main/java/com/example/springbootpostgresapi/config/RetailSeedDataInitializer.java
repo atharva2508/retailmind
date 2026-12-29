@@ -1,12 +1,14 @@
 package com.example.springbootpostgresapi.config;
 
 import com.example.springbootpostgresapi.entity.OrderLine;
+import com.example.springbootpostgresapi.entity.Organization;
 import com.example.springbootpostgresapi.entity.Product;
 import com.example.springbootpostgresapi.entity.ReturnLine;
 import com.example.springbootpostgresapi.entity.StockSnapshot;
 import com.example.springbootpostgresapi.entity.Store;
 import com.example.springbootpostgresapi.entity.User;
 import com.example.springbootpostgresapi.repository.OrderLineRepository;
+import com.example.springbootpostgresapi.repository.OrganizationRepository;
 import com.example.springbootpostgresapi.repository.ProductRepository;
 import com.example.springbootpostgresapi.repository.ReturnLineRepository;
 import com.example.springbootpostgresapi.repository.StockSnapshotRepository;
@@ -29,6 +31,7 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 public class RetailSeedDataInitializer {
 
     private final UserRepository userRepository;
+    private final OrganizationRepository organizationRepository;
     private final StoreRepository storeRepository;
     private final ProductRepository productRepository;
     private final StockSnapshotRepository stockSnapshotRepository;
@@ -52,25 +55,30 @@ public class RetailSeedDataInitializer {
             if (adminPassword.isBlank() || managerPassword.isBlank() || reviewerPassword.isBlank() || userPassword.isBlank()) {
                 throw new IllegalStateException("Seeding is enabled but a seed password is not set (SEED_*_PASSWORD)");
             }
+            // Only a new database. Later the demo accounts could end up next to an organization that signed up.
+            if (organizationRepository.count() > 0) {
+                return;
+            }
+            Long demo = organizationRepository.save(Organization.builder().name("RetailMind Demo").build()).getId();
             if (storeRepository.count() == 0) {
                 storeRepository.saveAll(List.of(
-                        Store.builder().storeCode("MAIN").name("Main Store").active(true).timezone("Asia/Kolkata").build(),
-                        Store.builder().storeCode("NORTH").name("North Store").active(true).timezone("Asia/Kolkata").build(),
-                        Store.builder().storeCode("SOUTH").name("South Store").active(true).timezone("Asia/Kolkata").build()
+                        Store.builder().organizationId(demo).storeCode("MAIN").name("Main Store").active(true).timezone("Asia/Kolkata").build(),
+                        Store.builder().organizationId(demo).storeCode("NORTH").name("North Store").active(true).timezone("Asia/Kolkata").build(),
+                        Store.builder().organizationId(demo).storeCode("SOUTH").name("South Store").active(true).timezone("Asia/Kolkata").build()
                 ));
             }
 
             if (productRepository.count() == 0) {
                 productRepository.saveAll(List.of(
-                        Product.builder().sku("SKU-1001").name("Wireless Mouse").description("Ergonomic mouse").price(new BigDecimal("29.99")).stock(30).isEssential(true).defaultReorderThreshold(8).build(),
-                        Product.builder().sku("SKU-2002").name("USB-C Cable").description("High-speed cable").price(new BigDecimal("12.50")).stock(18).isEssential(true).defaultReorderThreshold(6).build(),
-                        Product.builder().sku("SKU-3003").name("Mechanical Keyboard").description("Compact keyboard").price(new BigDecimal("79.00")).stock(14).isEssential(false).defaultReorderThreshold(0).build()
+                        Product.builder().organizationId(demo).sku("SKU-1001").name("Wireless Mouse").description("Ergonomic mouse").price(new BigDecimal("29.99")).stock(30).isEssential(true).defaultReorderThreshold(8).build(),
+                        Product.builder().organizationId(demo).sku("SKU-2002").name("USB-C Cable").description("High-speed cable").price(new BigDecimal("12.50")).stock(18).isEssential(true).defaultReorderThreshold(6).build(),
+                        Product.builder().organizationId(demo).sku("SKU-3003").name("Mechanical Keyboard").description("Compact keyboard").price(new BigDecimal("79.00")).stock(14).isEssential(false).defaultReorderThreshold(0).build()
                 ));
             }
 
-            Store mainStore = storeRepository.findByStoreCode("MAIN").orElseThrow();
-            Product mouse = productRepository.findBySku("SKU-1001").orElseThrow();
-            Product cable = productRepository.findBySku("SKU-2002").orElseThrow();
+            Store mainStore = storeRepository.findByOrganizationIdAndStoreCode(demo, "MAIN").orElseThrow();
+            Product mouse = productRepository.findByOrganizationIdAndSku(demo, "SKU-1001").orElseThrow();
+            Product cable = productRepository.findByOrganizationIdAndSku(demo, "SKU-2002").orElseThrow();
 
             if (stockSnapshotRepository.count() == 0) {
                 stockSnapshotRepository.saveAll(List.of(
@@ -104,7 +112,8 @@ public class RetailSeedDataInitializer {
                         .email("admin@retailmind.local")
                         .password(passwordEncoder.encode(adminPassword))
                         .role("ROLE_ADMIN")
-                        .storeId(1L)
+                        .organizationId(demo)
+                        .storeId(mainStore.getId())
                         .build());
             }
 
@@ -114,7 +123,8 @@ public class RetailSeedDataInitializer {
                         .email("manager@retailmind.local")
                         .password(passwordEncoder.encode(managerPassword))
                         .role("ROLE_STORE_MANAGER")
-                        .storeId(1L)
+                        .organizationId(demo)
+                        .storeId(mainStore.getId())
                         .build());
             }
 
@@ -124,7 +134,8 @@ public class RetailSeedDataInitializer {
                         .email("reviewer@retailmind.local")
                         .password(passwordEncoder.encode(reviewerPassword))
                         .role("ROLE_REVIEWER")
-                        .storeId(1L)
+                        .organizationId(demo)
+                        .storeId(mainStore.getId())
                         .build());
             }
 
@@ -134,7 +145,8 @@ public class RetailSeedDataInitializer {
                         .email("user@retailmind.local")
                         .password(passwordEncoder.encode(userPassword))
                         .role("ROLE_USER")
-                        .storeId(1L)
+                        .organizationId(demo)
+                        .storeId(mainStore.getId())
                         .build());
             }
         };

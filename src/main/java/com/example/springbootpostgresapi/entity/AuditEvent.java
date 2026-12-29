@@ -42,6 +42,9 @@ public class AuditEvent {
 
     private Long entityId;
 
+    @Column(nullable = false)
+    private Long organizationId;
+
     private Long storeId;
 
     @Column(nullable = false)

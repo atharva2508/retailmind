@@ -428,7 +428,7 @@ class ProductControllerIntegrationTest {
 
     @Test
     void applyChangesThePrice() throws Exception {
-        BigDecimal before = productRepository.findBySku("SKU-1001").orElseThrow().getPrice();
+        BigDecimal before = productRepository.findByOrganizationIdAndSku(1L, "SKU-1001").orElseThrow().getPrice();
         long id = createProposal(tokenFor("store_manager", "manager123"), "{\\\"newPrice\\\":" + before.add(BigDecimal.ONE) + "}", "SKU-1001");
         mockMvc.perform(post("/api/proposals/" + id + "/review").header("Authorization", "Bearer " + tokenFor("reviewer", "reviewer123"))
                         .contentType(MediaType.APPLICATION_JSON)
@@ -437,7 +437,7 @@ class ProductControllerIntegrationTest {
         String admin = tokenFor("admin", "admin123");
         mockMvc.perform(post("/api/proposals/" + id + "/apply").header("Authorization", "Bearer " + admin))
                 .andExpect(status().isOk());
-        if (productRepository.findBySku("SKU-1001").orElseThrow().getPrice().compareTo(before.add(BigDecimal.ONE)) != 0) {
+        if (productRepository.findByOrganizationIdAndSku(1L, "SKU-1001").orElseThrow().getPrice().compareTo(before.add(BigDecimal.ONE)) != 0) {
             throw new AssertionError("Price was not changed by apply");
         }
         mockMvc.perform(post("/api/proposals/" + id + "/apply").header("Authorization", "Bearer " + admin))
@@ -507,7 +507,7 @@ class ProductControllerIntegrationTest {
         String name = "mixed_" + System.nanoTime();
         register(name);
         mockMvc.perform(post("/api/auth/register").contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"username\":\"" + name.toUpperCase() + "\",\"email\":\"other_" + name + "@x.test\",\"password\":\"secret123\"}"))
+                        .content("{\"username\":\"" + name.toUpperCase() + "\",\"email\":\"other_" + name + "@x.test\",\"password\":\"secret123\",\"organizationName\":\"Org\",\"storeCode\":\"MAIN\",\"storeName\":\"Shop\"}"))
                 .andExpect(status().isBadRequest());
     }
 
@@ -617,8 +617,8 @@ class ProductControllerIntegrationTest {
         importSnapshot(day, "SOD", rows).andExpect(status().isOk());
         importSnapshot(day, "EOD", rows).andExpect(status().isOk());
         orderLineRepository.save(OrderLine.builder().orderId("ORD-T-" + System.nanoTime()).lineNo(1)
-                .store(storeRepository.findByStoreCode("NORTH").orElseThrow())
-                .product(productRepository.findBySku("SKU-1001").orElseThrow())
+                .store(storeRepository.findByOrganizationIdAndStoreCode(1L, "NORTH").orElseThrow())
+                .product(productRepository.findByOrganizationIdAndSku(1L, "SKU-1001").orElseThrow())
                 .qtyOrdered(2).qtyConfirmed(0).qtyCancelled(2).qtyShipped(0).status("CANCELLED").cancelReason("CUSTOMER")
                 .createdAt(day.atTime(9, 0)).cancelledAt(day.atTime(10, 0)).build());
 
@@ -640,7 +640,7 @@ class ProductControllerIntegrationTest {
 
     @Test
     void auditEventsCannotBeChangedOrDeleted() {
-        AuditEvent event = auditEventRepository.save(AuditEvent.builder().actionType("TEST").entityType("TEST")
+        AuditEvent event = auditEventRepository.save(AuditEvent.builder().organizationId(1L).actionType("TEST").entityType("TEST")
                 .actorUsername("tester").details("original").build());
         event.setDetails("tampered");
         auditEventRepository.save(event);
@@ -663,7 +663,7 @@ class ProductControllerIntegrationTest {
         register(name);
         login(name, "wrong-password").andExpect(status().isUnauthorized());
         login(name, "secret123").andExpect(status().isOk());
-        mockMvc.perform(get("/api/audit/events").header("Authorization", "Bearer " + tokenFor("admin", "admin123")))
+        mockMvc.perform(get("/api/audit/events").header("Authorization", "Bearer " + tokenFor(name, "secret123")))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$[?(@.actionType == 'LOGIN_FAILED' && @.actorUsername == '" + name + "')]").isNotEmpty())
                 .andExpect(jsonPath("$[?(@.actionType == 'LOGIN_SUCCESS' && @.actorUsername == '" + name + "')]").isNotEmpty());
@@ -672,7 +672,7 @@ class ProductControllerIntegrationTest {
     @Test
     void productPriceCannotBeChangedByPutAndEditsAreAudited() throws Exception {
         String admin = tokenFor("admin", "admin123");
-        Product keyboard = productRepository.findBySku("SKU-3003").orElseThrow();
+        Product keyboard = productRepository.findByOrganizationIdAndSku(1L, "SKU-3003").orElseThrow();
         String body = "{\"sku\":\"SKU-3003\",\"name\":\"Mechanical Keyboard v2\",\"description\":\"Compact keyboard\",\"stock\":14,\"price\":";
         mockMvc.perform(put("/api/products/" + keyboard.getId()).header("Authorization", "Bearer " + admin)
                         .contentType(MediaType.APPLICATION_JSON)
@@ -689,9 +689,11 @@ class ProductControllerIntegrationTest {
     }
 
     @Test
-    void selfRegisteredUserHasNoStoreAccess() throws Exception {
-        String token = register("nostore_" + System.nanoTime()).get("accessToken").asText();
-        for (String path : new String[] {"/api/dashboard/summary", "/api/products/low-stock", "/api/products", "/api/proposals"}) {
+    void aUserWithoutAStoreHasNoAccess() throws Exception {
+        String name = "nostore_" + System.nanoTime();
+        String token = register(name).get("accessToken").asText();
+        takeStoreAway(name);
+        for (String path : new String[] {"/api/dashboard/summary", "/api/products/low-stock", "/api/products", "/api/proposals", "/api/stores"}) {
             mockMvc.perform(get(path).header("Authorization", "Bearer " + token)).andExpect(status().isForbidden());
         }
         mockMvc.perform(post("/api/chat").header("Authorization", "Bearer " + token)
@@ -737,8 +739,8 @@ class ProductControllerIntegrationTest {
     @Test
     void approvedProposalCannotBeRedirectedToAnotherProductBySkuSwap() throws Exception {
         String admin = tokenFor("admin", "admin123");
-        Product keyboard = productRepository.findBySku("SKU-3003").orElseThrow();
-        Product mouse = productRepository.findBySku("SKU-1001").orElseThrow();
+        Product keyboard = productRepository.findByOrganizationIdAndSku(1L, "SKU-3003").orElseThrow();
+        Product mouse = productRepository.findByOrganizationIdAndSku(1L, "SKU-1001").orElseThrow();
         long id = createProposal(tokenFor("store_manager", "manager123"), "{\\\"discountPercent\\\":10}", "SKU-3003");
         mockMvc.perform(post("/api/proposals/" + id + "/review").header("Authorization", "Bearer " + tokenFor("reviewer", "reviewer123"))
                         .contentType(MediaType.APPLICATION_JSON).content("{\"decision\":\"APPROVE\"}"))
@@ -799,7 +801,7 @@ class ProductControllerIntegrationTest {
         };
         for (String[] pair : bad) {
             mockMvc.perform(post("/api/auth/register").contentType(MediaType.APPLICATION_JSON)
-                            .content(objectMapper.writeValueAsString(java.util.Map.of("username", pair[0], "email", "r" + System.nanoTime() + "@x.test", "password", pair[1]))))
+                            .content(objectMapper.writeValueAsString(java.util.Map.of("username", pair[0], "email", "r" + System.nanoTime() + "@x.test", "password", pair[1], "organizationName", "Org", "storeCode", "MAIN", "storeName", "Shop"))))
                     .andExpect(status().isBadRequest());
         }
     }
@@ -861,7 +863,7 @@ class ProductControllerIntegrationTest {
 
     @Test
     void deletingAProductWithHistoryGivesAClearConflict() throws Exception {
-        Product mouse = productRepository.findBySku("SKU-1001").orElseThrow();
+        Product mouse = productRepository.findByOrganizationIdAndSku(1L, "SKU-1001").orElseThrow();
         mockMvc.perform(delete("/api/products/" + mouse.getId()).header("Authorization", "Bearer " + tokenFor("admin", "admin123")))
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.error", containsString("history")));
@@ -906,8 +908,8 @@ class ProductControllerIntegrationTest {
 
     @Test
     void staleProductWriteCannotOverwriteANewerPrice() {
-        Product stale = productRepository.findBySku("SKU-3003").orElseThrow();
-        Product fresh = productRepository.findBySku("SKU-3003").orElseThrow();
+        Product stale = productRepository.findByOrganizationIdAndSku(1L, "SKU-3003").orElseThrow();
+        Product fresh = productRepository.findByOrganizationIdAndSku(1L, "SKU-3003").orElseThrow();
         BigDecimal original = fresh.getPrice();
         fresh.setPrice(original.add(BigDecimal.ONE));
         productRepository.save(fresh);
@@ -919,11 +921,11 @@ class ProductControllerIntegrationTest {
             } catch (RuntimeException expected) {
                 // the stale write must be refused
             }
-            if (productRepository.findBySku("SKU-3003").orElseThrow().getPrice().compareTo(original.add(BigDecimal.ONE)) != 0) {
+            if (productRepository.findByOrganizationIdAndSku(1L, "SKU-3003").orElseThrow().getPrice().compareTo(original.add(BigDecimal.ONE)) != 0) {
                 throw new AssertionError("A write from an old copy put the old price back");
             }
         } finally {
-            Product restore = productRepository.findBySku("SKU-3003").orElseThrow();
+            Product restore = productRepository.findByOrganizationIdAndSku(1L, "SKU-3003").orElseThrow();
             restore.setPrice(original);
             productRepository.save(restore);
         }
@@ -997,6 +999,7 @@ class ProductControllerIntegrationTest {
                 .andExpect(jsonPath("$.storeId", is(1)));
         String name = "nostorelogin_" + System.nanoTime();
         register(name);
+        takeStoreAway(name);
         login(name, "secret123")
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.storeId", nullValue()));
@@ -1028,15 +1031,15 @@ class ProductControllerIntegrationTest {
     void returnBucketsCountOnlyReturnsStillWaiting() throws Exception {
         // Seed RET-9002 (code 09, cable) was already sent to the vendor: not unavailable any more.
         // A good return already moved back to stock is not a pending good return either.
-        Product keyboard = productRepository.findBySku("SKU-3003").orElseThrow();
+        Product keyboard = productRepository.findByOrganizationIdAndSku(1L, "SKU-3003").orElseThrow();
         returnLineRepository.save(ReturnLine.builder().returnId("RET-T-" + System.nanoTime()).lineNo(1)
-                .store(storeRepository.findByStoreCode("MAIN").orElseThrow()).product(keyboard)
+                .store(storeRepository.findByOrganizationIdAndStoreCode(1L, "MAIN").orElseThrow()).product(keyboard)
                 .qty(7).returnCode("03").receivedAt(LocalDateTime.now().minusDays(2)).movedToBalAt(LocalDateTime.now().minusDays(1)).build());
         String admin = tokenFor("admin", "admin123");
         mockMvc.perform(get("/api/products/" + keyboard.getId() + "/details").param("storeId", "1").header("Authorization", "Bearer " + admin))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.goodReturn", is(0)));
-        Product cable = productRepository.findBySku("SKU-2002").orElseThrow();
+        Product cable = productRepository.findByOrganizationIdAndSku(1L, "SKU-2002").orElseThrow();
         mockMvc.perform(get("/api/products/" + cable.getId() + "/details").param("storeId", "1").header("Authorization", "Bearer " + admin))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.unavailable", is(0)));
@@ -1097,7 +1100,7 @@ class ProductControllerIntegrationTest {
         String manager = tokenFor("store_manager", "manager123");
         String reviewer = tokenFor("reviewer", "reviewer123");
         String admin = tokenFor("admin", "admin123");
-        BigDecimal priceBefore = productRepository.findBySku("SKU-3003").orElseThrow().getPrice();
+        BigDecimal priceBefore = productRepository.findByOrganizationIdAndSku(1L, "SKU-3003").orElseThrow().getPrice();
         java.util.Map<String, Object> bogof = java.util.Map.of("mechanic", "BUY_X_GET_Y_FREE", "buyQty", 1, "getQty", 1,
                 "startDate", LocalDate.now().toString(), "endDate", LocalDate.now().plusDays(13).toString());
 
@@ -1105,7 +1108,7 @@ class ProductControllerIntegrationTest {
                 .andExpect(jsonPath("$.proposalType", is("PROMOTION"))).andReturn().getResponse().getContentAsString().transform(this::idOf);
         approveAndApply(reviewer, admin, first).andExpect(status().isOk()).andExpect(jsonPath("$.status", is("APPLIED")));
 
-        if (productRepository.findBySku("SKU-3003").orElseThrow().getPrice().compareTo(priceBefore) != 0) {
+        if (productRepository.findByOrganizationIdAndSku(1L, "SKU-3003").orElseThrow().getPrice().compareTo(priceBefore) != 0) {
             throw new AssertionError("A promotion must not change the shelf price");
         }
         mockMvc.perform(get("/api/promotions").param("storeId", "1").header("Authorization", "Bearer " + manager))
@@ -1173,9 +1176,14 @@ class ProductControllerIntegrationTest {
                         + day.toString().replace("-", "") + "_" + type + ".csv\",\"rows\":[" + rows + "]}"));
     }
 
+    /** Accounts from before organizations existed can be staff without a store. */
+    private void takeStoreAway(String username) {
+        jdbcTemplate.update("update app_users set role = 'ROLE_USER', store_id = null where username = ?", username);
+    }
+
     private JsonNode register(String username) throws Exception {
         MvcResult result = mockMvc.perform(post("/api/auth/register").contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"username\":\"" + username + "\",\"email\":\"" + username + "@x.test\",\"password\":\"secret123\"}"))
+                        .content("{\"username\":\"" + username + "\",\"email\":\"" + username + "@x.test\",\"password\":\"secret123\",\"organizationName\":\"Org\",\"storeCode\":\"MAIN\",\"storeName\":\"Shop\"}"))
                 .andExpect(status().isCreated())
                 .andReturn();
         return objectMapper.readTree(result.getResponse().getContentAsString());

@@ -83,10 +83,16 @@ Open http://localhost:3000 and sign in with a demo user and the password you cho
 
 | User | Can do |
 |---|---|
-| `admin` | Everything, in every store: uploads, approving, applying changes, users |
+| `admin` | Everything, in every store of their organization: uploads, approving, applying changes, users |
 | `store_manager` | See their own store, create proposals, add and remove its staff |
 | `reviewer` | Approve or reject other people's proposals for their store |
 | `user` | View their own store |
+
+### Start your own organization
+
+Choose **Create your store** on the sign-in page. You enter an organization, a first store and your account, and you become the admin. You start with no products, so add them under **Products & stock**, then upload a day of stock.
+
+Each organization has its own stores, products, prices, users and audit trail, and cannot see anyone else's. The demo users and data are one organization, "RetailMind Demo". Email addresses are not verified, and an organization has one store for now.
 
 ### Add realistic data (optional)
 
@@ -105,7 +111,7 @@ Sign in as `admin` and open **Inventory imports**. You can pick many files at on
 
 ![Upload screen: daily files with a result for each one](docs/images/upload.png)
 
-Name each file `STORE_yyyyMMdd_KIND.csv`, for example `MAIN_20261212_SOD.csv`. The stores are `MAIN`, `NORTH` and `SOUTH`.
+Name each file `STORE_yyyyMMdd_KIND.csv`, for example `MAIN_20261212_SOD.csv`. The first part is the store's code; the demo stores are `MAIN`, `NORTH` and `SOUTH`.
 
 | Kind | Columns |
 |---|---|
@@ -128,7 +134,7 @@ A change goes through three steps, and each one is recorded in the audit trail:
 2. **Approve or reject:** an admin or reviewer, but never the person who proposed it. Proposals expire after 7 days.
 3. **Apply:** an admin. It is refused if the price changed in the meantime.
 
-A new price or discount applies in all stores. A promotion applies to one store for its dates and leaves the shelf price alone.
+A new price or discount applies in all stores of the organization. A promotion applies to one store for its dates and leaves the shelf price alone.
 
 ## Users
 
@@ -142,7 +148,7 @@ Admins and store managers have a **Users** screen.
 - Nobody can change or delete their own account there, and the last admin cannot be removed.
 - **Deleting** ends access immediately and erases the email and password. The username stays reserved, because proposals and the audit trail refer to people by username.
 
-People can also register themselves through the API. They see nothing until an admin gives them a store.
+An admin only manages their own organization. Signing up on the sign-in page always starts a new organization, so colleagues need an account from their admin.
 
 To change your own password, use **Change password** under your name. You need the current one, and your other sessions end.
 

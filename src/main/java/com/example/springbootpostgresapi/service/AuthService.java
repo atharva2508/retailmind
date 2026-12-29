@@ -5,8 +5,12 @@ import com.example.springbootpostgresapi.dto.ChangePasswordRequest;
 import com.example.springbootpostgresapi.dto.LoginRequest;
 import com.example.springbootpostgresapi.dto.RegisterRequest;
 import com.example.springbootpostgresapi.dto.TokenRefreshRequest;
+import com.example.springbootpostgresapi.entity.Organization;
+import com.example.springbootpostgresapi.entity.Store;
 import com.example.springbootpostgresapi.entity.User;
+import com.example.springbootpostgresapi.repository.OrganizationRepository;
 import com.example.springbootpostgresapi.repository.RefreshTokenRepository;
+import com.example.springbootpostgresapi.repository.StoreRepository;
 import com.example.springbootpostgresapi.repository.UserRepository;
 import com.example.springbootpostgresapi.security.AppUserDetails;
 import com.example.springbootpostgresapi.security.JwtService;
@@ -37,6 +41,8 @@ public class AuthService {
     private static final int MAX_TRACKED_USERNAMES = 10_000;
 
     private final UserRepository userRepository;
+    private final OrganizationRepository organizationRepository;
+    private final StoreRepository storeRepository;
     private final RefreshTokenService refreshTokenService;
     private final RefreshTokenRepository refreshTokenRepository;
     private final PasswordEncoder passwordEncoder;
@@ -62,6 +68,7 @@ public class AuthService {
         return value == null ? null : value.trim().toLowerCase(Locale.ROOT);
     }
 
+    /** A new organization with its first store. The person who signs up is its admin, and has no access to any other. */
     @Transactional
     public AuthResponse register(RegisterRequest request, String clientAddress) {
         checkRegistrationLimit(clientAddress);
@@ -73,14 +80,24 @@ public class AuthService {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Username or email is not available");
         }
 
+        Organization organization = organizationRepository.save(Organization.builder().name(request.organizationName().trim()).build());
+        Store store = storeRepository.save(Store.builder()
+                .organizationId(organization.getId())
+                .storeCode(request.storeCode().toUpperCase(Locale.ROOT))
+                .name(request.storeName().trim())
+                .build());
         User user = User.builder()
                 .username(username)
                 .email(email)
                 .password(passwordEncoder.encode(request.password()))
-                .role("ROLE_USER")
+                .role("ROLE_ADMIN")
+                .organizationId(organization.getId())
+                .storeId(store.getId())
                 .build();
 
         userRepository.save(user);
+        auditEventService.log(organization.getId(), "ORGANIZATION_CREATED", "ORGANIZATION", organization.getId(), store.getId(), username,
+                "Signed up " + organization.getName() + " with store " + store.getStoreCode());
         return issueTokens(user, refreshTokenService.create(user, refreshExpiry()));
     }
 
@@ -121,7 +138,7 @@ public class AuthService {
     // The typed username is attacker-controlled, so cap it before it goes into the audit table.
     private void auditLogin(String action, String username, User user) {
         String actor = username == null ? "" : username.substring(0, Math.min(username.length(), 100));
-        auditEventService.log(action, "USER", user == null ? null : user.getId(), null, actor, action);
+        auditEventService.log(user.getOrganizationId(), action, "USER", user.getId(), null, actor, action);
     }
 
     @Transactional(noRollbackFor = ResponseStatusException.class)
@@ -149,7 +166,7 @@ public class AuthService {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "The new password must be different");
         }
         setPassword(user, request.newPassword(), false);
-        auditEventService.log("PASSWORD_CHANGED", "USER", user.getId(), null, username, username + " changed their password");
+        auditEventService.log(user.getOrganizationId(), "PASSWORD_CHANGED", "USER", user.getId(), null, username, username + " changed their password");
         return issueTokens(user, refreshTokenService.create(user, refreshExpiry()));
     }
 

@@ -1,7 +1,7 @@
 import { FormEvent, Fragment, ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "./api";
 import { ReconciliationTrend, SegmentedBar } from "./charts";
-import { Banner, Card, count, day, daysAgo, ErrorBox, full, Loading, money, PageHead, Status, STORES, Tile, today, useLoad, when } from "./ui";
+import { Banner, Card, count, day, daysAgo, ErrorBox, full, Loading, message, money, PageHead, Status, STORES, Tile, today, useLoad, when } from "./ui";
 
 interface LowStockItem {
   productId: number;
@@ -268,7 +268,7 @@ function LowStockTable({
   );
 }
 
-export function Products({ storeId }: { storeId: number }) {
+export function Products({ storeId, canAdd }: { storeId: number; canAdd: boolean }) {
   const products = useLoad(() => api<Product[]>("/api/products"), []);
   const lowStock = useLoad(() => api<LowStockItem[]>("/api/products/low-stock", { query: { storeId } }), [storeId]);
   // The breakdown opens under the row that was clicked, in the table it was clicked in.
@@ -296,6 +296,7 @@ export function Products({ storeId }: { storeId: number }) {
   return (
     <>
       <PageHead eyebrow={STORES[storeId] ?? `Store ${storeId}`} title="Products & stock" lede="Pick a product to see where its units are in this store." />
+      {canAdd && <NewProduct open={products.data?.length === 0} onAdded={products.reload} />}
       <Card title="Low stock" sub="Lowest first">
         <Loading show={lowStock.loading} />
         <ErrorBox text={lowStock.error} />
@@ -322,7 +323,7 @@ export function Products({ storeId }: { storeId: number }) {
       >
         <Loading show={products.loading} />
         <ErrorBox text={products.error} />
-        {products.data && filtered.length === 0 && <p className="empty">No product matches “{search}”.</p>}
+        {products.data && filtered.length === 0 && <p className="empty">{products.data.length === 0 ? "No products yet." : `No product matches “${search}”.`}</p>}
         {filtered.length > 0 && (
           <div className="table-wrap">
             <table>
@@ -372,6 +373,68 @@ export function Products({ storeId }: { storeId: number }) {
         )}
       </Card>
     </>
+  );
+}
+
+const EMPTY_PRODUCT = { sku: "", name: "", price: "" };
+
+/** Later price changes go through a proposal, so this is the only place an admin types a price directly. */
+function NewProduct({ open, onAdded }: { open: boolean; onAdded: () => void }) {
+  const [product, setProduct] = useState(EMPTY_PRODUCT);
+  const [error, setError] = useState<string | null>(null);
+  const [added, setAdded] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    setBusy(true);
+    setError(null);
+    setAdded(null);
+    try {
+      const saved = await api<Product>("/api/products", { method: "POST", body: { ...product, price: Number(product.price), stock: 0 } });
+      setAdded(saved.sku);
+      setProduct(EMPTY_PRODUCT);
+      onAdded();
+    } catch (e) {
+      setError(message(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Card title="Add a product" sub="For all your stores. Stock comes from the daily files, under Inventory imports.">
+      <details open={open || added != null || undefined}>
+        <summary>New product</summary>
+        <form onSubmit={submit}>
+          <div className="row">
+            <label>
+              SKU
+              <input value={product.sku} onChange={(e) => setProduct({ ...product, sku: e.target.value })} required maxLength={255} autoComplete="off" />
+            </label>
+            <label>
+              Name
+              <input value={product.name} onChange={(e) => setProduct({ ...product, name: e.target.value })} required maxLength={255} autoComplete="off" />
+            </label>
+            <label>
+              Price
+              <input type="number" value={product.price} onChange={(e) => setProduct({ ...product, price: e.target.value })} required min="0.01" max="99999999.99" step="0.01" />
+            </label>
+          </div>
+          <ErrorBox text={error} />
+          {added && (
+            <p className="success" role="status">
+              Added {added}.
+            </p>
+          )}
+          <div className="actions">
+            <button className="btn btn-primary" type="submit" disabled={busy}>
+              {busy ? "Adding…" : "Add product"}
+            </button>
+          </div>
+        </form>
+      </details>
+    </Card>
   );
 }
 

@@ -23,6 +23,6 @@ public class AuditEventController {
     @GetMapping("/audit/events")
     @PreAuthorize("hasAnyRole('ADMIN','STORE_MANAGER','REVIEWER')")
     public ResponseEntity<List<Map<String, Object>>> listAuditEvents(Authentication authentication) {
-        return ResponseEntity.ok(auditEventService.getRecentEvents(storeAccessService.scopeOrNull(authentication)));
+        return ResponseEntity.ok(auditEventService.getRecentEvents(storeAccessService.scope(authentication)));
     }
 }

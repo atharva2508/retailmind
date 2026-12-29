@@ -750,7 +750,7 @@ function UploadDays({ storeId, skus, coverage, onImported }: { storeId: number; 
         <input type="file" accept=".csv,text/csv" multiple disabled={busy} onChange={pick} aria-describedby="upload-help" />
       </label>
       <p id="upload-help" className="sub">
-        Name each file store_date_kind, for example <span className="code">MAIN_20261212_ORDERS.csv</span>. Stores: {Object.values(STORE_CODES).join(", ")}. Kinds: SOD (stock at
+        Name each file store_date_kind, for example <span className="code">{STORE_CODES[storeId] ?? "MAIN"}_20261212_ORDERS.csv</span>. Stores: {Object.values(STORE_CODES).join(", ")}. Kinds: SOD (stock at
         start of day), EOD (stock at end of day), ORDERS, RETURNS.
       </p>
       <div className="actions">

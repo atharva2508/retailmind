@@ -44,12 +44,12 @@ public class InventoryImportService {
     private final AuditEventService auditEventService;
 
     @Transactional
-    public Map<String, Object> applySyntheticImport(InventoryImportRequest request, String actor) {
+    public Map<String, Object> applySyntheticImport(InventoryImportRequest request, Long organizationId, String actor) {
         String snapshotType = request.snapshotType() == null ? "" : request.snapshotType().trim().toUpperCase();
         if (!snapshotType.equals("SOD") && !snapshotType.equals("EOD")) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Snapshot type must be SOD or EOD");
         }
-        FileHeader file = openFile(request.storeId(), snapshotType, request.asOf(), request.fileName());
+        FileHeader file = openFile(organizationId, request.storeId(), snapshotType, request.asOf(), request.fileName());
         Store store = file.store();
         LocalDate asOf = file.asOf();
 
@@ -60,7 +60,7 @@ public class InventoryImportService {
 
         // Snapshot time comes from the file date, not from the clock at import time.
         LocalDateTime snapshotTime = snapshotType.equals("SOD") ? asOf.atStartOfDay() : asOf.atTime(23, 59, 59);
-        Map<String, Product> productsBySku = productRepository.findAll().stream()
+        Map<String, Product> productsBySku = productRepository.findByOrganizationIdOrderById(organizationId).stream()
                 .collect(Collectors.toMap(product -> product.getSku().toUpperCase(), product -> product, (first, twin) -> first));
 
         Set<String> seenSkus = new HashSet<>();
@@ -131,9 +131,9 @@ public class InventoryImportService {
     /** A daily file whose name, store and date have been checked. */
     public record FileHeader(Store store, String type, LocalDate asOf, String fileName) {}
 
-    /** Checks shared by every daily file: active store, a recent date, and a name that agrees with both. */
-    public FileHeader openFile(Long storeId, String type, String date, String name) {
-        Store store = storeRepository.findById(storeId)
+    /** Checks shared by every daily file: active store of this organization, a recent date, and a name that agrees with both. */
+    public FileHeader openFile(Long organizationId, Long storeId, String type, String date, String name) {
+        Store store = storeRepository.findByIdAndOrganizationId(storeId, organizationId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Store not found: " + storeId));
         if (!store.isActive()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Store is inactive: " + store.getStoreCode());
@@ -188,7 +188,7 @@ public class InventoryImportService {
                 .missingSkuCount(missingSkuCount)
                 .errorSummary(errorSummary)
                 .build());
-        auditEventService.log("IMPORT", "INVENTORY_IMPORT", saved.getId(), saved.getStoreId(), actor, "Imported file " + saved.getFileName() + " with row count " + saved.getRowCount());
+        auditEventService.log(file.store().getOrganizationId(), "IMPORT", "INVENTORY_IMPORT", saved.getId(), saved.getStoreId(), actor, "Imported file " + saved.getFileName() + " with row count " + saved.getRowCount());
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("id", saved.getId());
         result.put("storeId", saved.getStoreId());
@@ -218,8 +218,8 @@ public class InventoryImportService {
         stockSnapshotRepository.save(snapshot);
     }
 
-    public List<Map<String, Object>> getRecentImports() {
-        return inventoryImportRepository.findAllByOrderByReceivedAtDesc().stream()
+    public List<Map<String, Object>> getRecentImports(StoreAccessService.Scope scope) {
+        return inventoryImportRepository.findByStoreIdInOrderByReceivedAtDesc(scope.storeIds()).stream()
                 .map(importRecord -> {
                     Map<String, Object> record = new LinkedHashMap<>();
                     record.put("id", importRecord.getId());

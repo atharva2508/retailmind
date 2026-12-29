@@ -114,7 +114,7 @@ export function Users({ session }: { session: Session }) {
           return act(`${user.username.toLowerCase()} can now sign in. Give them the temporary password; they choose their own the first time.`, () => api("/api/users", { method: "POST", body: user }));
         }}
       />
-      <Card title={list.data ? `${count(list.data.length)} ${list.data.length === 1 ? "user" : "users"}` : "Users"} sub={waiting > 0 ? `${count(waiting)} registered themselves and cannot see anything until you give them a store.` : undefined}>
+      <Card title={list.data ? `${count(list.data.length)} ${list.data.length === 1 ? "user" : "users"}` : "Users"} sub={waiting > 0 ? `${count(waiting)} cannot see anything until you give them a store.` : undefined}>
         <Loading show={list.loading} />
         <ErrorBox text={list.error} />
         {list.data && (

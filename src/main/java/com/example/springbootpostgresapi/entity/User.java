@@ -38,6 +38,9 @@ public class User {
     @Builder.Default
     private String role = "ROLE_USER";
 
+    @Column(nullable = false)
+    private Long organizationId;
+
     // Null means no store assigned yet: StoreAccessService denies every store-scoped request.
     @Column
     private Long storeId;

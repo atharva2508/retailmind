@@ -1,8 +1,10 @@
 package com.example.springbootpostgresapi.service;
 
+import com.example.springbootpostgresapi.entity.Store;
 import com.example.springbootpostgresapi.entity.User;
 import com.example.springbootpostgresapi.repository.StoreRepository;
 import com.example.springbootpostgresapi.repository.UserRepository;
+import java.util.List;
 import java.util.Set;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
@@ -19,16 +21,23 @@ public class StoreAccessService {
     private final UserRepository userRepository;
     private final StoreRepository storeRepository;
 
-    /** Stores the caller may see: null means all stores (admin), otherwise exactly one store id. Deny by default. */
-    public Long scopeOrNull(Authentication authentication) {
+    /**
+     * What the caller may touch. storeId is null for an admin, who works in every store of their own organization;
+     * storeIds always lists the stores, so a query never has to ask "all stores?" and forget the organization.
+     */
+    public record Scope(Long organizationId, Long storeId, List<Long> storeIds) {}
+
+    /** Deny by default: only an admin works without a store of their own. */
+    public Scope scope(Authentication authentication) {
         User user = currentUser(authentication);
         if ("ROLE_ADMIN".equals(user.getRole())) {
-            return null;
+            return new Scope(user.getOrganizationId(), null,
+                    storeRepository.findByOrganizationId(user.getOrganizationId()).stream().map(Store::getId).toList());
         }
         if (!STORE_ROLES.contains(user.getRole()) || user.getStoreId() == null) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Store access denied");
         }
-        return user.getStoreId();
+        return new Scope(user.getOrganizationId(), user.getStoreId(), List.of(user.getStoreId()));
     }
 
     /** The store a request acts on. A requested store outside the caller's scope is rejected, never widened. */
@@ -36,20 +45,21 @@ public class StoreAccessService {
         if (requestedStoreId != null && requestedStoreId <= 0) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "storeId must be positive");
         }
-        Long scope = scopeOrNull(authentication);
+        Scope scope = scope(authentication);
         Long target;
-        if (scope == null) {
+        if (scope.storeId() == null) {
             target = requestedStoreId != null ? requestedStoreId : currentUser(authentication).getStoreId();
             if (target == null) {
                 throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "storeId is required");
             }
         } else {
-            if (requestedStoreId != null && !requestedStoreId.equals(scope)) {
+            if (requestedStoreId != null && !requestedStoreId.equals(scope.storeId())) {
                 throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Store access denied");
             }
-            target = scope;
+            target = scope.storeId();
         }
-        if (!storeRepository.existsById(target)) {
+        // Another organization's store gets the same answer as one that does not exist.
+        if (!scope.storeIds().contains(target)) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Store not found: " + target);
         }
         return target;

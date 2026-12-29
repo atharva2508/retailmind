@@ -196,8 +196,8 @@ export const ROLE_NAMES: Record<Role, string> = {
   ROLE_USER: "Staff",
 };
 
-// ponytail: the API has no store list yet; these are the seeded stores. Add GET /api/stores when stores are managed.
-export const STORES: Record<number, string> = { 1: "Main (UK)", 2: "North (Germany)", 3: "South (France)" };
+/** Name of each store the signed-in person can use. Filled by App before any screen is shown. */
+export const STORES: Record<number, string> = {};
 
 // ---------- formatting ----------
 

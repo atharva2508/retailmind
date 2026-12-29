@@ -32,7 +32,7 @@ class RealServerErrorStatusTest {
         for (int i = 0; i < 4; i++) {
             String name = "limit" + System.nanoTime();
             last = rest.exchange("/api/auth/register", HttpMethod.POST,
-                    new HttpEntity<>(Map.of("username", name, "email", name + "@x.test", "password", "secret123"), json), String.class)
+                    new HttpEntity<>(Map.of("username", name, "email", name + "@x.test", "password", "secret123", "organizationName", "Org", "storeCode", "MAIN", "storeName", "Shop"), json), String.class)
                     .getStatusCode().value();
             if (i < 3) {
                 assertEquals(201, last, "registration " + (i + 1));

@@ -14,8 +14,9 @@ public class AuditEventService {
 
     private final AuditEventRepository auditEventRepository;
 
-    public AuditEvent log(String actionType, String entityType, Long entityId, Long storeId, String actorUsername, String details) {
+    public AuditEvent log(Long organizationId, String actionType, String entityType, Long entityId, Long storeId, String actorUsername, String details) {
         AuditEvent event = AuditEvent.builder()
+                .organizationId(organizationId)
                 .actionType(actionType)
                 .entityType(entityType)
                 .entityId(entityId)
@@ -26,9 +27,9 @@ public class AuditEventService {
         return auditEventRepository.save(event);
     }
 
-    public List<Map<String, Object>> getRecentEvents(Long scope) {
-        List<AuditEvent> events = scope == null ? auditEventRepository.findTop200ByOrderByOccurredAtDesc()
-                : auditEventRepository.findTop200ByStoreIdOrderByOccurredAtDesc(scope);
+    public List<Map<String, Object>> getRecentEvents(StoreAccessService.Scope scope) {
+        List<AuditEvent> events = scope.storeId() == null ? auditEventRepository.findTop200ByOrganizationIdOrderByOccurredAtDesc(scope.organizationId())
+                : auditEventRepository.findTop200ByStoreIdOrderByOccurredAtDesc(scope.storeId());
         return events.stream()
                 .map(event -> {
                     Map<String, Object> result = new java.util.LinkedHashMap<>();

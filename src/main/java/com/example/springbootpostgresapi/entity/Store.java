@@ -6,13 +6,14 @@ import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
+import jakarta.persistence.UniqueConstraint;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Data;
 import lombok.NoArgsConstructor;
 
 @Entity
-@Table(name = "stores")
+@Table(name = "stores", uniqueConstraints = @UniqueConstraint(columnNames = {"organization_id", "store_code"}))
 @Data
 @NoArgsConstructor
 @AllArgsConstructor
@@ -23,7 +24,10 @@ public class Store {
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
 
-    @Column(nullable = false, unique = true)
+    @Column(nullable = false)
+    private Long organizationId;
+
+    @Column(nullable = false)
     private String storeCode;
 
     @Column(nullable = false)

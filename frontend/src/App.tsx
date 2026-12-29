@@ -1,6 +1,8 @@
-import { FormEvent, useEffect, useState } from "react";
-import { login, logout, resume, Role, Session, setSessionLostHandler } from "./api";
-import { Card, ErrorBox, Icon, message, PageHead, ROLE_NAMES, ScreenBoundary, STORES, useTheme } from "./ui";
+import { FormEvent, ReactNode, useEffect, useState } from "react";
+import { api, ApiError, login, logout, resume, Role, Session, setSessionLostHandler } from "./api";
+import { Card, ErrorBox, Icon, Loading, message, PageHead, ROLE_NAMES, ScreenBoundary, STORES, useLoad, useTheme } from "./ui";
+import { SignUpForm } from "./signup";
+import { STORE_CODES } from "./stockFile";
 import { Dashboard, Fulfillment, Products, Reconciliation } from "./stock";
 import { Audit, Chat, Imports, Proposals } from "./work";
 import { PasswordForm } from "./password";
@@ -56,7 +58,55 @@ export default function App() {
       </div>
     );
   }
-  return <Shell session={session} theme={theme} onToggleTheme={toggleTheme} onLogout={signOut} onSession={setSession} />;
+  return (
+    <WithStores key={session.username} onSignOut={signOut}>
+      {(organization) => <Shell session={session} organization={organization} theme={theme} onToggleTheme={toggleTheme} onLogout={signOut} onSession={setSession} />}
+    </WithStores>
+  );
+}
+
+interface StoreRow {
+  id: number;
+  storeCode: string;
+  name: string;
+  organizationName: string;
+}
+
+/** Every screen names the store it shows, so the names are loaded first. */
+function WithStores({ onSignOut, children }: { onSignOut: () => void; children: (organization: string | null) => ReactNode }) {
+  const { data, error, reload } = useLoad(async () => {
+    const list = await api<StoreRow[]>("/api/stores").catch((e: unknown) => {
+      if (e instanceof ApiError && e.status === 403) return []; // no store yet: the shell explains it
+      throw e;
+    });
+    for (const known of [STORES, STORE_CODES]) Object.keys(known).forEach((id) => delete known[Number(id)]); // the previous person's
+    list.forEach((store) => {
+      STORES[store.id] = store.name;
+      STORE_CODES[store.id] = store.storeCode;
+    });
+    return list;
+  }, []);
+  if (data) return children(data[0]?.organizationName ?? null);
+  return (
+    <div className="login-wrap">
+      {error ? (
+        <main className="card login">
+          <Brand />
+          <ErrorBox text={error} />
+          <div className="actions">
+            <button className="btn btn-primary" type="button" onClick={reload}>
+              Try again
+            </button>
+            <button className="btn btn-ghost" type="button" onClick={onSignOut}>
+              Sign out
+            </button>
+          </div>
+        </main>
+      ) : (
+        <Loading show />
+      )}
+    </div>
+  );
 }
 
 function Brand() {
@@ -75,6 +125,22 @@ function Login({ onLogin }: { onLogin: (session: Session) => void }) {
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [signingUp, setSigningUp] = useState(false);
+
+  if (signingUp) {
+    return (
+      <div className="login-wrap">
+        <main className="card login">
+          <Brand />
+          <div>
+            <h1>Create your store</h1>
+            <p className="muted">You become its admin. Other organizations cannot see your data. If your company already uses RetailMind, ask your admin for an account instead.</p>
+          </div>
+          <SignUpForm onSignedUp={onLogin} onCancel={() => setSigningUp(false)} />
+        </main>
+      </div>
+    );
+  }
 
   async function submit(event: FormEvent) {
     event.preventDefault();
@@ -111,19 +177,25 @@ function Login({ onLogin }: { onLogin: (session: Session) => void }) {
             {busy ? "Signing in…" : "Sign in"}
           </button>
         </form>
+        <p className="muted">
+          New here?{" "}
+          <button className="btn-link" type="button" onClick={() => setSigningUp(true)}>
+            Create your store
+          </button>
+        </p>
       </main>
     </div>
   );
 }
 
-function Shell({ session, theme, onToggleTheme, onLogout, onSession }: { session: Session; theme: "light" | "dark"; onToggleTheme: () => void; onLogout: () => void; onSession: (session: Session) => void }) {
+function Shell({ session, organization, theme, onToggleTheme, onLogout, onSession }: { session: Session; organization: string | null; theme: "light" | "dark"; onToggleTheme: () => void; onLogout: () => void; onSession: (session: Session) => void }) {
   const screens = SCREENS.filter((screen) => screen.roles.includes(session.role));
   const groups = [...new Set(screens.map((s) => s.group))];
   const [screen, setScreen] = useState<ScreenId>("dashboard");
   const [passwordSaved, setPasswordSaved] = useState(false);
   const isAdmin = session.role === "ROLE_ADMIN";
-  // Admin may look at any store. Everyone else is fixed to their own store by the API anyway.
-  const [adminStore, setAdminStore] = useState<number>(session.storeId ?? 1);
+  // Admin may look at any store of their organization. Everyone else is fixed to their own store by the API anyway.
+  const [adminStore, setAdminStore] = useState<number>(session.storeId ?? Number(Object.keys(STORES)[0]));
   const storeId = isAdmin ? adminStore : session.storeId;
 
   return (
@@ -158,6 +230,7 @@ function Shell({ session, theme, onToggleTheme, onLogout, onSession }: { session
           <div>
             <div className="account-name">{session.username}</div>
             <div className="account-role">{ROLE_NAMES[session.role]}</div>
+            {organization && <div className="account-role person">{organization}</div>}
             <button
               className="btn-link account-role"
               type="button"
@@ -240,7 +313,7 @@ function Screen({ id, session, storeId, onNavigate }: { id: ScreenId; session: S
     case "dashboard":
       return <Dashboard storeId={storeId} showReconciliation={canReconcile} onOpenReconciliation={() => onNavigate("reconciliation")} />;
     case "products":
-      return <Products storeId={storeId} />;
+      return <Products storeId={storeId} canAdd={session.role === "ROLE_ADMIN"} />;
     case "reconciliation":
       return <Reconciliation storeId={storeId} />;
     case "fulfillment":

@@ -32,21 +32,19 @@ public class ProductController {
     @GetMapping("/products")
     @PreAuthorize("hasAnyRole('ADMIN','STORE_MANAGER','REVIEWER','USER')")
     public List<Product> getAllProducts(Authentication authentication) {
-        storeAccessService.scopeOrNull(authentication); // users without a store see nothing
-        return productService.getAllProducts();
+        return productService.getAllProducts(organization(authentication));
     }
 
     @GetMapping("/products/{id}")
     @PreAuthorize("hasAnyRole('ADMIN','STORE_MANAGER','REVIEWER','USER')")
     public Product getProductById(@PathVariable Long id, Authentication authentication) {
-        storeAccessService.scopeOrNull(authentication);
-        return productService.getProductById(id);
+        return productService.getProductById(id, organization(authentication));
     }
 
     @PostMapping("/products")
     @PreAuthorize("hasRole('ADMIN')")
     public ResponseEntity<Product> createProduct(@Valid @RequestBody CreateProductRequest request, Authentication authentication) {
-        Product createdProduct = productService.createProduct(request, authentication.getName());
+        Product createdProduct = productService.createProduct(request, organization(authentication), authentication.getName());
         return ResponseEntity
                 .created(URI.create("/api/products/" + createdProduct.getId()))
                 .body(createdProduct);
@@ -55,13 +53,18 @@ public class ProductController {
     @PutMapping("/products/{id}")
     @PreAuthorize("hasRole('ADMIN')")
     public Product updateProduct(@PathVariable Long id, @Valid @RequestBody UpdateProductRequest request, Authentication authentication) {
-        return productService.updateProduct(id, request, authentication.getName());
+        return productService.updateProduct(id, request, organization(authentication), authentication.getName());
     }
 
     @DeleteMapping("/products/{id}")
     @PreAuthorize("hasRole('ADMIN')")
     public ResponseEntity<Void> deleteProduct(@PathVariable Long id, Authentication authentication) {
-        productService.deleteProduct(id, authentication.getName());
+        productService.deleteProduct(id, organization(authentication), authentication.getName());
         return ResponseEntity.noContent().build();
+    }
+
+    // Refuses users without a store: they see nothing.
+    private Long organization(Authentication authentication) {
+        return storeAccessService.scope(authentication).organizationId();
     }
 }

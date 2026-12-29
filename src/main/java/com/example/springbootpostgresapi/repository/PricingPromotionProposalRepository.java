@@ -7,11 +7,9 @@ import org.springframework.stereotype.Repository;
 
 @Repository
 public interface PricingPromotionProposalRepository extends JpaRepository<PricingPromotionProposal, Long> {
-    List<PricingPromotionProposal> findByStatusOrderByCreatedAtDesc(String status);
+    List<PricingPromotionProposal> findByStatusAndStoreIdInOrderByCreatedAtDesc(String status, java.util.Collection<Long> storeIds);
 
-    List<PricingPromotionProposal> findAllByOrderByCreatedAtDesc();
-
-    List<PricingPromotionProposal> findByStoreIdOrderByCreatedAtDesc(Long storeId);
+    List<PricingPromotionProposal> findByStoreIdInOrderByCreatedAtDesc(java.util.Collection<Long> storeIds);
 
     List<PricingPromotionProposal> findByStatusAndStoreIdOrderByCreatedAtDesc(String status, Long storeId);
 }

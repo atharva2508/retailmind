@@ -42,30 +42,30 @@ public class RetailMindToolService {
     }
 
     private List<Map<String, Object>> getLowStockProducts(Map<String, String> args) {
-        Long storeId = parseOptionalLong(args, "storeId").orElse(1L);
+        Long storeId = parseLong(args, "storeId");
         return inventoryService.getLowStock(storeId);
     }
 
     private List<Map<String, Object>> getFulfillmentIssues(Map<String, String> args) {
-        Long storeId = parseOptionalLong(args, "storeId").orElse(1L);
+        Long storeId = parseLong(args, "storeId");
         LocalDate from = parseDate(args, "from").orElse(LocalDate.now().minusDays(7));
         LocalDate to = parseDate(args, "to").orElse(LocalDate.now());
         return inventoryService.getFulfillmentIssues(storeId, from, to);
     }
 
     private Map<String, Object> getDailyReconciliation(Map<String, String> args) {
-        Long storeId = parseOptionalLong(args, "storeId").orElse(1L);
+        Long storeId = parseLong(args, "storeId");
         LocalDate date = parseDate(args, "date").orElse(LocalDate.now());
         return inventoryService.getStoreReconciliation(storeId, date);
     }
 
     private List<Map<String, Object>> getEssentialsAtRisk(Map<String, String> args) {
-        Long storeId = parseOptionalLong(args, "storeId").orElse(1L);
+        Long storeId = parseLong(args, "storeId");
         return inventoryService.getLowStock(storeId);
     }
 
     private List<Map<String, Object>> getDiscountSuggestions(Map<String, String> args) {
-        Long storeId = parseOptionalLong(args, "storeId").orElse(1L);
+        Long storeId = parseLong(args, "storeId");
         return pricingPromotionProposalService.suggestDiscounts(storeId).stream()
                 .map(proposal -> {
                     Map<String, Object> item = new LinkedHashMap<>();
@@ -81,7 +81,7 @@ public class RetailMindToolService {
     }
 
     private Map<String, Object> getDashboardSummary(Map<String, String> args) {
-        Long storeId = parseOptionalLong(args, "storeId").orElse(1L);
+        Long storeId = parseLong(args, "storeId");
         return retailDashboardService.getStoreSummary(storeId);
     }
 
@@ -91,14 +91,6 @@ public class RetailMindToolService {
             throw new IllegalArgumentException("Missing required argument: " + key);
         }
         return Long.parseLong(value);
-    }
-
-    private Optional<Long> parseOptionalLong(Map<String, String> args, String key) {
-        String value = args.get(key);
-        if (value == null || value.isBlank()) {
-            return Optional.empty();
-        }
-        return Optional.of(Long.parseLong(value));
     }
 
     private Optional<LocalDate> parseDate(Map<String, String> args, String key) {

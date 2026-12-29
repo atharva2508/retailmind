@@ -59,6 +59,7 @@ const PATHS: Record<string, string> = {
   truck: "M3 6h11v10H3zM14 9h4l3 3v4h-7M7 19a2 2 0 1 0 0-.01M17 19a2 2 0 1 0 0-.01",
   tag: "M3 12V3h9l9 9-9 9zM7.5 7.5h.01",
   chat: "M21 12a8 8 0 0 1-11.6 7.1L3 21l1.9-6.4A8 8 0 1 1 21 12z",
+  store: "M4 10v10h16V10M3 9l2-5h14l2 5M3 9h18M10 20v-6h4v6",
   upload: "M12 16V4M7 9l5-5 5 5M4 16v4h16v-4",
   users: "M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM2 21v-2a5 5 0 0 1 5-5h4a5 5 0 0 1 5 5v2M16 3.2a4 4 0 0 1 0 7.6M18 14.3a5 5 0 0 1 4 4.7v2",
   list: "M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01",

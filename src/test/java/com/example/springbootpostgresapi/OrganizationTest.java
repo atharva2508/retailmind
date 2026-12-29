@@ -178,6 +178,30 @@ class OrganizationTest {
     }
 
     @Test
+    void anAdminAddsStoresToTheirOwnOrganizationOnly() throws Exception {
+        JsonNode me = json(signUp("chain.owner", "Chain", "ONE", "Branch one").andExpect(status().isCreated()));
+        String mine = me.get("accessToken").asText();
+        long id = json(call(body(post("/api/stores"), Map.of("storeCode", "north", "name", " Branch two ", "organizationId", 1)), mine).andExpect(status().isCreated())
+                .andExpect(jsonPath("$.storeCode", is("NORTH"))).andExpect(jsonPath("$.name", is("Branch two"))).andExpect(jsonPath("$.organizationName", is("Chain")))).get("id").asLong();
+        // Usable at once: in the list, on the dashboard, for uploads and for new accounts.
+        call(get("/api/stores"), mine).andExpect(jsonPath("$[*].storeCode", is(List.of("ONE", "NORTH"))));
+        call(get("/api/dashboard/summary").param("storeId", String.valueOf(id)), mine).andExpect(status().isOk());
+        call(body(post("/api/products"), product("CHAIN-1", "Thing", 5)), mine).andExpect(status().isCreated());
+        importStock(mine, id, "NORTH", "CHAIN-1").andExpect(status().isOk());
+        call(body(post("/api/users"), Map.of("username", "chain.staff", "email", "cs@example.com", "password", PASSWORD, "role", "ROLE_USER", "storeId", id)), mine).andExpect(status().isCreated());
+        call(get("/api/audit/events"), mine).andExpect(jsonPath("$[*].actionType", hasItem("STORE_CREATED")));
+
+        call(body(post("/api/stores"), Map.of("storeCode", "North", "name", "Again")), mine).andExpect(status().isConflict());
+        call(body(post("/api/stores"), Map.of("storeCode", "NO_RTH", "name", "Bad code")), mine).andExpect(status().isBadRequest()).andExpect(jsonPath("$.fields.storeCode").exists());
+        call(body(post("/api/stores"), Map.of("storeCode", "EAST", "name", " ")), mine).andExpect(status().isBadRequest()).andExpect(jsonPath("$.fields.name").exists());
+        call(get("/api/stores"), login("admin", "admin123")).andExpect(jsonPath("$[*].storeCode", is(List.of("MAIN", "NORTH", "SOUTH"))));
+        for (String[] who : new String[][] {{"store_manager", "manager123"}, {"reviewer", "reviewer123"}, {"user", "user123"}}) {
+            call(body(post("/api/stores"), Map.of("storeCode", "SNEAKY", "name", "Sneaky")), login(who[0], who[1])).andExpect(status().isForbidden());
+        }
+        mockMvc.perform(body(post("/api/stores"), Map.of("storeCode", "SNEAKY", "name", "Sneaky"))).andExpect(status().isUnauthorized());
+    }
+
+    @Test
     void aToolCallWithoutAStoreIsRefusedInsteadOfUsingStoreOne() {
         assertFalse(claudeChatService.runTool("getLowStockProducts", Map.of(), 1L).error());
         org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class, () -> tools.executeTool("getLowStockProducts", Map.of()));

@@ -6,9 +6,10 @@ import { STORE_CODES } from "./stockFile";
 import { Dashboard, Fulfillment, Products, Reconciliation } from "./stock";
 import { Audit, Chat, Imports, Proposals } from "./work";
 import { PasswordForm } from "./password";
+import { Stores } from "./stores";
 import { Users } from "./users";
 
-type ScreenId = "dashboard" | "products" | "reconciliation" | "fulfillment" | "proposals" | "chat" | "imports" | "users" | "audit" | "password";
+type ScreenId = "dashboard" | "products" | "reconciliation" | "fulfillment" | "proposals" | "chat" | "imports" | "stores" | "users" | "audit" | "password";
 
 const ALL: Role[] = ["ROLE_ADMIN", "ROLE_STORE_MANAGER", "ROLE_REVIEWER", "ROLE_USER"];
 
@@ -22,6 +23,7 @@ const SCREENS: { id: ScreenId; label: string; icon: string; group: string; roles
   { id: "proposals", label: "Pricing proposals", icon: "tag", group: "Work", roles: ALL },
   { id: "chat", label: "Ask RetailMind", icon: "chat", group: "Work", roles: ALL },
   { id: "imports", label: "Inventory imports", icon: "upload", group: "Admin", roles: ["ROLE_ADMIN"] },
+  { id: "stores", label: "Stores", icon: "store", group: "Admin", roles: ["ROLE_ADMIN"] },
   { id: "users", label: "Users", icon: "users", group: "Admin", roles: ["ROLE_ADMIN", "ROLE_STORE_MANAGER"] },
   { id: "audit", label: "Audit trail", icon: "list", group: "Admin", roles: ["ROLE_ADMIN", "ROLE_STORE_MANAGER", "ROLE_REVIEWER"] },
 ];
@@ -60,7 +62,7 @@ export default function App() {
   }
   return (
     <WithStores key={session.username} onSignOut={signOut}>
-      {(organization) => <Shell session={session} organization={organization} theme={theme} onToggleTheme={toggleTheme} onLogout={signOut} onSession={setSession} />}
+      {(organization, reloadStores) => <Shell session={session} organization={organization} onStoresChanged={reloadStores} theme={theme} onToggleTheme={toggleTheme} onLogout={signOut} onSession={setSession} />}
     </WithStores>
   );
 }
@@ -73,7 +75,7 @@ interface StoreRow {
 }
 
 /** Every screen names the store it shows, so the names are loaded first. */
-function WithStores({ onSignOut, children }: { onSignOut: () => void; children: (organization: string | null) => ReactNode }) {
+function WithStores({ onSignOut, children }: { onSignOut: () => void; children: (organization: string | null, reload: () => void) => ReactNode }) {
   const { data, error, reload } = useLoad(async () => {
     const list = await api<StoreRow[]>("/api/stores").catch((e: unknown) => {
       if (e instanceof ApiError && e.status === 403) return []; // no store yet: the shell explains it
@@ -86,7 +88,7 @@ function WithStores({ onSignOut, children }: { onSignOut: () => void; children: 
     });
     return list;
   }, []);
-  if (data) return children(data[0]?.organizationName ?? null);
+  if (data) return children(data[0]?.organizationName ?? null, reload);
   return (
     <div className="login-wrap">
       {error ? (
@@ -188,7 +190,7 @@ function Login({ onLogin }: { onLogin: (session: Session) => void }) {
   );
 }
 
-function Shell({ session, organization, theme, onToggleTheme, onLogout, onSession }: { session: Session; organization: string | null; theme: "light" | "dark"; onToggleTheme: () => void; onLogout: () => void; onSession: (session: Session) => void }) {
+function Shell({ session, organization, onStoresChanged, theme, onToggleTheme, onLogout, onSession }: { session: Session; organization: string | null; onStoresChanged: () => void; theme: "light" | "dark"; onToggleTheme: () => void; onLogout: () => void; onSession: (session: Session) => void }) {
   const screens = SCREENS.filter((screen) => screen.roles.includes(session.role));
   const groups = [...new Set(screens.map((s) => s.group))];
   const [screen, setScreen] = useState<ScreenId>("dashboard");
@@ -299,7 +301,7 @@ function Shell({ session, organization, theme, onToggleTheme, onLogout, onSessio
           </div>
         ) : (
           <ScreenBoundary key={`${screen}-${storeId}`}>
-            <Screen id={screen} session={session} storeId={storeId} onNavigate={setScreen} />
+            <Screen id={screen} session={session} storeId={storeId} onNavigate={setScreen} onStoresChanged={onStoresChanged} />
           </ScreenBoundary>
         )}
       </main>
@@ -307,7 +309,7 @@ function Shell({ session, organization, theme, onToggleTheme, onLogout, onSessio
   );
 }
 
-function Screen({ id, session, storeId, onNavigate }: { id: ScreenId; session: Session; storeId: number; onNavigate: (id: ScreenId) => void }) {
+function Screen({ id, session, storeId, onNavigate, onStoresChanged }: { id: ScreenId; session: Session; storeId: number; onNavigate: (id: ScreenId) => void; onStoresChanged: () => void }) {
   const canReconcile = SCREENS.find((s) => s.id === "reconciliation")!.roles.includes(session.role);
   switch (id) {
     case "dashboard":
@@ -324,6 +326,8 @@ function Screen({ id, session, storeId, onNavigate }: { id: ScreenId; session: S
       return <Chat storeId={storeId} />;
     case "imports":
       return <Imports storeId={storeId} />;
+    case "stores":
+      return <Stores onAdded={onStoresChanged} />;
     case "users":
       return <Users session={session} />;
     case "audit":

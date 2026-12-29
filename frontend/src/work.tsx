@@ -647,6 +647,8 @@ interface ImportResult {
   unknownSkuCount: number;
   missingSkuCount: number;
   checksum: string;
+  audMismatchCount?: number; // stock files only
+  audMismatchSkus?: string[]; // the first five
   created?: number; // order and return files only
   updated?: number;
 }
@@ -671,6 +673,11 @@ interface PickedFile {
 }
 
 const MAX_FILE_BYTES = 5_000_000;
+
+const audWarning = (r: ImportResult) =>
+  r.audMismatchCount
+    ? `Check aud: it is not bal + rac for ${count(r.audMismatchCount)} ${r.audMismatchCount === 1 ? "product" : "products"} (${r.audMismatchSkus!.join(", ")}${r.audMismatchCount > r.audMismatchSkus!.length ? ", …" : ""})`
+    : "";
 
 /** Upload one CSV per store, day and kind; any number at once. Each file succeeds or fails on its own. */
 function UploadDays({ storeId, skus, coverage, onImported }: { storeId: number; skus: string[] | null; coverage: string; onImported: () => void }) {
@@ -711,7 +718,7 @@ function UploadDays({ storeId, skus, coverage, onImported }: { storeId: number; 
       update(index, { status: "IMPORTING" });
       try {
         const r = await sendFile(f.name, f.file!, f.rows!);
-        const notes = [r.created && `${count(r.created)} new`, r.updated && `${count(r.updated)} updated`, r.missingSkuCount && `${count(r.missingSkuCount)} products not in the file, set to zero`, r.unknownSkuCount && `${count(r.unknownSkuCount)} unknown SKUs skipped`];
+        const notes = [r.created && `${count(r.created)} new`, r.updated && `${count(r.updated)} updated`, r.missingSkuCount && `${count(r.missingSkuCount)} products not in the file, set to zero`, r.unknownSkuCount && `${count(r.unknownSkuCount)} unknown SKUs skipped`, audWarning(r)];
         update(index, { status: "IMPORTED", note: notes.filter(Boolean).join("; ") });
       } catch (e) {
         // 409 also means "this would change a recorded order", which is a failure the user must see.
@@ -761,7 +768,22 @@ function UploadDays({ storeId, skus, coverage, onImported }: { storeId: number; 
         <summary>What goes in each file</summary>
         <ul className="sub">
           <li>
-            <b>Stock:</b> <span className="code">sku, bal, aud, rac, held</span>. {coverage}
+            <b>Stock:</b> one line for each product. {coverage}
+            <ul>
+              <li>
+                <span className="code">bal</span>: good stock the store can sell.
+              </li>
+              <li>
+                <span className="code">rac</span>: returns received, waiting to go back to stock or to the vendor.
+              </li>
+              <li>
+                <span className="code">aud</span>: everything in the store, so bal + rac.
+              </li>
+              <li>
+                <span className="code">held</span>: the part of bal that is in customers&apos; checkouts.
+              </li>
+              <li>Example: bal 120, rac 4, aud 124, held 2. Available to sell: 120 − 2 = 118.</li>
+            </ul>
           </li>
           <li>
             <b>Orders:</b> every order line that was placed or changed that day. Fill a time only once that step has happened, like 2026-12-12 09:10. cancel_reason is CUSTOMER or
@@ -891,7 +913,7 @@ export function Imports({ storeId }: { storeId: number }) {
           {result && (
             <p className="success" role="status">
               <Icon name="check" />
-              Imported {result.rowCount} rows. Unknown SKUs: {result.unknownSkuCount}. Products not in the file, set to zero: {result.missingSkuCount}.
+              Imported {result.rowCount} rows. Unknown SKUs: {result.unknownSkuCount}. Products not in the file, set to zero: {result.missingSkuCount}. {audWarning(result)}
             </p>
           )}
           <div className="actions">

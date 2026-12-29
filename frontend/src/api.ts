@@ -12,6 +12,7 @@ export interface Session {
   username: string;
   role: Role;
   storeId: number | null;
+  mustChangePassword: boolean; // someone else chose the password; the API allows nothing until it is replaced
 }
 
 interface AuthResponse extends Session {
@@ -54,7 +55,7 @@ function writeRefresh(token: string | null) {
 function keep(auth: AuthResponse): Session {
   accessToken = auth.accessToken;
   writeRefresh(auth.refreshToken);
-  return { username: auth.username, role: auth.role, storeId: auth.storeId };
+  return { username: auth.username, role: auth.role, storeId: auth.storeId, mustChangePassword: auth.mustChangePassword };
 }
 
 async function toError(response: Response): Promise<ApiError> {
@@ -131,6 +132,11 @@ export async function logout() {
       body: JSON.stringify({ refreshToken }),
     }).catch(() => undefined);
   }
+}
+
+/** Every older session of this user ends, so the answer brings new tokens for this one. */
+export async function changePassword(currentPassword: string, newPassword: string): Promise<Session> {
+  return keep(await api<AuthResponse>("/api/auth/password", { method: "PUT", body: { currentPassword, newPassword } }));
 }
 
 /** Authenticated call. On a 401 it refreshes the session once and retries. */

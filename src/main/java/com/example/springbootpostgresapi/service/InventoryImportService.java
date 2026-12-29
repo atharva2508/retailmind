@@ -14,6 +14,7 @@ import java.security.MessageDigest;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -64,7 +65,7 @@ public class InventoryImportService {
 
         Set<String> seenSkus = new HashSet<>();
         int unknownSkuCount = 0;
-        int audMismatchCount = 0;
+        List<String> audMismatchSkus = new ArrayList<>(); // aud is everything in the store: bal + rac
         StringBuilder content = new StringBuilder();
 
         for (InventoryImportRequest.InventoryRow row : rows) {
@@ -87,7 +88,7 @@ public class InventoryImportService {
                 continue;
             }
             if (row.bal() + row.rac() != row.aud()) {
-                audMismatchCount++;
+                audMismatchSkus.add(sku);
             }
             saveSnapshot(store, product, asOf, snapshotType, snapshotTime, row.bal(), row.aud(), row.rac(), row.held(), false);
         }
@@ -116,12 +117,15 @@ public class InventoryImportService {
         if (missingSkuCount > 0) {
             errorSummary.append("Absent SKUs set to 0: ").append(missingSkuCount).append("; ");
         }
-        if (audMismatchCount > 0) {
-            errorSummary.append("AUD mismatch rows: ").append(audMismatchCount).append("; ");
+        if (!audMismatchSkus.isEmpty()) {
+            errorSummary.append("AUD mismatch rows: ").append(audMismatchSkus.size()).append("; ");
         }
 
-        return record(file, content.toString(), rows.size(), unknownSkuCount, missingSkuCount,
+        Map<String, Object> result = record(file, content.toString(), rows.size(), unknownSkuCount, missingSkuCount,
                 errorSummary.length() == 0 ? null : errorSummary.toString(), actor);
+        result.put("audMismatchCount", audMismatchSkus.size());
+        result.put("audMismatchSkus", audMismatchSkus.subList(0, Math.min(5, audMismatchSkus.size())));
+        return result;
     }
 
     /** A daily file whose name, store and date have been checked. */

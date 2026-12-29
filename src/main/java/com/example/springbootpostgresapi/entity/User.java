@@ -42,6 +42,19 @@ public class User {
     @Column
     private Long storeId;
 
+    // False means deleted. The row stays so the username cannot be taken by someone else.
+    @Column(nullable = false)
+    @Builder.Default
+    private boolean active = true;
+
+    // Set when someone else chose the password. Until it is replaced, the JWT filter allows nothing but that.
+    @Column(nullable = false)
+    private boolean mustChangePassword;
+
+    // Goes up when the password changes. A token carrying an older number is refused.
+    @Column(nullable = false)
+    private int tokenVersion;
+
     @CreationTimestamp
     @Column(nullable = false, updatable = false)
     private LocalDateTime createdAt;

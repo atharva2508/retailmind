@@ -1,11 +1,14 @@
 package com.example.springbootpostgresapi.service;
 
 import com.example.springbootpostgresapi.dto.AuthResponse;
+import com.example.springbootpostgresapi.dto.ChangePasswordRequest;
 import com.example.springbootpostgresapi.dto.LoginRequest;
 import com.example.springbootpostgresapi.dto.RegisterRequest;
 import com.example.springbootpostgresapi.dto.TokenRefreshRequest;
 import com.example.springbootpostgresapi.entity.User;
+import com.example.springbootpostgresapi.repository.RefreshTokenRepository;
 import com.example.springbootpostgresapi.repository.UserRepository;
+import com.example.springbootpostgresapi.security.AppUserDetails;
 import com.example.springbootpostgresapi.security.JwtService;
 import java.time.Duration;
 import java.time.Instant;
@@ -20,7 +23,6 @@ import org.springframework.security.authentication.InternalAuthenticationService
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.AuthenticationException;
-import org.springframework.security.core.userdetails.UserDetails;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -36,6 +38,7 @@ public class AuthService {
 
     private final UserRepository userRepository;
     private final RefreshTokenService refreshTokenService;
+    private final RefreshTokenRepository refreshTokenRepository;
     private final PasswordEncoder passwordEncoder;
     private final AuthenticationManager authenticationManager;
     private final JwtService jwtService;
@@ -64,10 +67,7 @@ public class AuthService {
         checkRegistrationLimit(clientAddress);
         String username = normalize(request.username());
         String email = normalize(request.email());
-        // bcrypt only reads the first 72 bytes; anything longer would be silently cut.
-        if (request.password().getBytes(java.nio.charset.StandardCharsets.UTF_8).length > 72) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Password is too long");
-        }
+        checkLength(request.password());
         if (userRepository.findByUsername(username).isPresent() || userRepository.findByEmail(email).isPresent()) {
             // One message for both, so the response does not say which one exists.
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Username or email is not available");
@@ -113,8 +113,10 @@ public class AuthService {
         }
         failedLogins.remove(key);
 
-        UserDetails userDetails = (UserDetails) authentication.getPrincipal();
+        AppUserDetails userDetails = (AppUserDetails) authentication.getPrincipal();
         User user = userRepository.findByUsername(userDetails.getUsername())
+                // The password was changed or reset between the check above and here.
+                .filter(found -> found.getTokenVersion() == userDetails.getTokenVersion())
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Unauthorized"));
         auditLogin("LOGIN_SUCCESS", user.getUsername(), user);
         return issueTokens(user, refreshTokenService.create(user, refreshExpiry()));
@@ -130,6 +132,48 @@ public class AuthService {
     public AuthResponse refreshToken(TokenRefreshRequest request) {
         RefreshTokenService.RotatedToken rotated = refreshTokenService.rotate(request.refreshToken());
         return issueTokens(rotated.user(), rotated.rawToken());
+    }
+
+    /** Needs the current password, so an unattended or stolen session cannot take the account over. Returns a new session. */
+    @Transactional
+    public AuthResponse changePassword(ChangePasswordRequest request, String username, String clientAddress) {
+        String key = username + "|" + clientAddress;
+        Instant now = Instant.now();
+        Attempts attempts = failedLogins.get(key);
+        if (attempts != null && attempts.lockedUntil() != null && now.isBefore(attempts.lockedUntil())) {
+            throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS, "Too many wrong passwords, try again later");
+        }
+        User user = userRepository.lockActiveByUsername(username)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Unauthorized"));
+        if (!passwordEncoder.matches(request.currentPassword(), user.getPassword())) {
+            recordFailure(key, now);
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "The current password is wrong");
+        }
+        if (request.newPassword().equals(request.currentPassword())) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "The new password must be different");
+        }
+        setPassword(user, request.newPassword(), false);
+        auditEventService.log("PASSWORD_CHANGED", "USER", user.getId(), null, username, username + " changed their password");
+        return issueTokens(user, refreshTokenService.create(user, refreshExpiry()));
+    }
+
+    /** Stores a new password and ends every session of the user. The caller holds a lock on the row and runs in a transaction. */
+    void setPassword(User user, String password, boolean temporary) {
+        checkLength(password);
+        user.setPassword(passwordEncoder.encode(password));
+        user.setMustChangePassword(temporary);
+        user.setTokenVersion(user.getTokenVersion() + 1);
+        userRepository.flush();
+        refreshTokenRepository.revokeAllForUser(user);
+        // Someone who forgot their password has probably locked themselves out as well.
+        failedLogins.keySet().removeIf(key -> key.startsWith(user.getUsername() + "|"));
+    }
+
+    static void checkLength(String password) {
+        // bcrypt only reads the first 72 bytes; anything longer would be silently cut.
+        if (password.getBytes(java.nio.charset.StandardCharsets.UTF_8).length > 72) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Password is too long");
+        }
     }
 
     public void logout(TokenRefreshRequest request) {
@@ -166,12 +210,8 @@ public class AuthService {
     }
 
     private AuthResponse issueTokens(User user, String rawRefreshToken) {
-        UserDetails userDetails = org.springframework.security.core.userdetails.User
-                .withUsername(user.getUsername())
-                .password(user.getPassword())
-                .authorities(user.getRole())
-                .build();
-        return new AuthResponse(jwtService.generateAccessToken(userDetails), rawRefreshToken, user.getUsername(), user.getRole(), user.getStoreId());
+        return new AuthResponse(jwtService.generateAccessToken(new AppUserDetails(user)), rawRefreshToken, user.getUsername(), user.getRole(),
+                user.getStoreId(), user.isMustChangePassword());
     }
 
     private record Attempts(int failures, Instant lockedUntil, Instant lastFailure) {}

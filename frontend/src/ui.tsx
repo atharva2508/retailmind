@@ -1,5 +1,5 @@
 import { Component, ReactNode, useCallback, useEffect, useState } from "react";
-import { ApiError } from "./api";
+import { ApiError, Role } from "./api";
 
 /** Keeps one broken screen from blanking the whole app. */
 export class ScreenBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {
@@ -60,6 +60,7 @@ const PATHS: Record<string, string> = {
   tag: "M3 12V3h9l9 9-9 9zM7.5 7.5h.01",
   chat: "M21 12a8 8 0 0 1-11.6 7.1L3 21l1.9-6.4A8 8 0 1 1 21 12z",
   upload: "M12 16V4M7 9l5-5 5 5M4 16v4h16v-4",
+  users: "M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM2 21v-2a5 5 0 0 1 5-5h4a5 5 0 0 1 5 5v2M16 3.2a4 4 0 0 1 0 7.6M18 14.3a5 5 0 0 1 4 4.7v2",
   list: "M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01",
   sun: "M12 4V2M12 22v-2M4 12H2M22 12h-2M5.6 5.6 4.2 4.2M19.8 19.8l-1.4-1.4M5.6 18.4l-1.4 1.4M19.8 4.2l-1.4 1.4M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8z",
   moon: "M21 13A9 9 0 1 1 11 3a7 7 0 0 0 10 10z",
@@ -187,6 +188,13 @@ export function PageHead({ eyebrow, title, lede, actions }: { eyebrow?: string; 
     </div>
   );
 }
+
+export const ROLE_NAMES: Record<Role, string> = {
+  ROLE_ADMIN: "Admin",
+  ROLE_STORE_MANAGER: "Store manager",
+  ROLE_REVIEWER: "Reviewer",
+  ROLE_USER: "Staff",
+};
 
 // ponytail: the API has no store list yet; these are the seeded stores. Add GET /api/stores when stores are managed.
 export const STORES: Record<number, string> = { 1: "Main (UK)", 2: "North (Germany)", 3: "South (France)" };

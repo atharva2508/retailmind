@@ -1,5 +1,7 @@
 # RetailMind: Design Notes
 
+> **Original design, kept for reference.** Some of it was built differently or not at all. [README.md](README.md) describes the app as it is.
+
 Status: Stage 0, revised once after Stage 1 (multi-store, daily inventory feed over SFTP, essentials). Planned design. Only Stage 1 is built.
 Sources: README.md, HLD.md. Where they conflict, section 9 says which one wins.
 

@@ -9,7 +9,6 @@ import java.util.function.Function;
 import javax.crypto.SecretKey;
 import jakarta.annotation.PostConstruct;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.security.core.userdetails.UserDetails;
 import org.springframework.stereotype.Service;
 
 @Service
@@ -32,7 +31,7 @@ public class JwtService {
         }
     }
 
-    public String generateAccessToken(UserDetails userDetails) {
+    public String generateAccessToken(AppUserDetails userDetails) {
         return generateToken(userDetails, jwtExpirationMs, "access");
     }
 
@@ -44,16 +43,18 @@ public class JwtService {
         return extractClaim(token, Claims::getSubject);
     }
 
-    public boolean isTokenValid(String token, UserDetails userDetails) {
+    public boolean isTokenValid(String token, AppUserDetails userDetails) {
         final String username = extractUsername(token);
         return username.equals(userDetails.getUsername()) && !isTokenExpired(token)
-                && "access".equals(extractClaim(token, claims -> claims.get("token_type", String.class)));
+                && "access".equals(extractClaim(token, claims -> claims.get("token_type", String.class)))
+                && Integer.valueOf(userDetails.getTokenVersion()).equals(extractClaim(token, claims -> claims.get("ver", Integer.class)));
     }
 
-    private String generateToken(UserDetails userDetails, long expirationMs, String tokenType) {
+    private String generateToken(AppUserDetails userDetails, long expirationMs, String tokenType) {
         return Jwts.builder()
                 .subject(userDetails.getUsername())
                 .claim("token_type", tokenType)
+                .claim("ver", userDetails.getTokenVersion())
                 .issuedAt(new Date())
                 .expiration(new Date(System.currentTimeMillis() + expirationMs))
                 .signWith(getSigningKey())

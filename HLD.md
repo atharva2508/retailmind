@@ -1,5 +1,7 @@
 # RetailMind --- High-Level Design (HLD)
 
+> **Original design, kept for reference.** Some of it was built differently or not at all. [README.md](README.md) describes the app as it is.
+
 -   **Document status:** Proposed design. Revised after review: multiple
     stores, daily inventory feed over SFTP, essential goods.
 -   **System:** RetailMind --- AI-Powered Retail Operations Assistant

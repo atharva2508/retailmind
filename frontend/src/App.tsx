@@ -1,10 +1,12 @@
 import { FormEvent, useEffect, useState } from "react";
 import { login, logout, resume, Role, Session, setSessionLostHandler } from "./api";
-import { ErrorBox, Icon, message, ScreenBoundary, STORES, useTheme } from "./ui";
+import { Card, ErrorBox, Icon, message, PageHead, ROLE_NAMES, ScreenBoundary, STORES, useTheme } from "./ui";
 import { Dashboard, Fulfillment, Products, Reconciliation } from "./stock";
 import { Audit, Chat, Imports, Proposals } from "./work";
+import { PasswordForm } from "./password";
+import { Users } from "./users";
 
-type ScreenId = "dashboard" | "products" | "reconciliation" | "fulfillment" | "proposals" | "chat" | "imports" | "audit";
+type ScreenId = "dashboard" | "products" | "reconciliation" | "fulfillment" | "proposals" | "chat" | "imports" | "users" | "audit" | "password";
 
 const ALL: Role[] = ["ROLE_ADMIN", "ROLE_STORE_MANAGER", "ROLE_REVIEWER", "ROLE_USER"];
 
@@ -18,15 +20,9 @@ const SCREENS: { id: ScreenId; label: string; icon: string; group: string; roles
   { id: "proposals", label: "Pricing proposals", icon: "tag", group: "Work", roles: ALL },
   { id: "chat", label: "Ask RetailMind", icon: "chat", group: "Work", roles: ALL },
   { id: "imports", label: "Inventory imports", icon: "upload", group: "Admin", roles: ["ROLE_ADMIN"] },
+  { id: "users", label: "Users", icon: "users", group: "Admin", roles: ["ROLE_ADMIN", "ROLE_STORE_MANAGER"] },
   { id: "audit", label: "Audit trail", icon: "list", group: "Admin", roles: ["ROLE_ADMIN", "ROLE_STORE_MANAGER", "ROLE_REVIEWER"] },
 ];
-
-const ROLE_NAMES: Record<Role, string> = {
-  ROLE_ADMIN: "Admin",
-  ROLE_STORE_MANAGER: "Store manager",
-  ROLE_REVIEWER: "Reviewer",
-  ROLE_USER: "Staff",
-};
 
 export default function App() {
   const [session, setSession] = useState<Session | null>(null);
@@ -42,17 +38,25 @@ export default function App() {
 
   if (starting) return <p className="muted login-wrap">Loading…</p>;
   if (!session) return <Login onLogin={setSession} />;
-  return (
-    <Shell
-      session={session}
-      theme={theme}
-      onToggleTheme={toggleTheme}
-      onLogout={async () => {
-        await logout();
-        setSession(null);
-      }}
-    />
-  );
+  const signOut = async () => {
+    await logout();
+    setSession(null);
+  };
+  if (session.mustChangePassword) {
+    return (
+      <div className="login-wrap">
+        <main className="card login">
+          <Brand />
+          <div>
+            <h1>Choose your password</h1>
+            <p className="muted">Hello {session.username}. Someone else set your password, so choose one only you know before you continue.</p>
+          </div>
+          <PasswordForm session={session} onChanged={setSession} onCancel={signOut} cancelLabel="Sign out" />
+        </main>
+      </div>
+    );
+  }
+  return <Shell session={session} theme={theme} onToggleTheme={toggleTheme} onLogout={signOut} onSession={setSession} />;
 }
 
 function Brand() {
@@ -112,10 +116,11 @@ function Login({ onLogin }: { onLogin: (session: Session) => void }) {
   );
 }
 
-function Shell({ session, theme, onToggleTheme, onLogout }: { session: Session; theme: "light" | "dark"; onToggleTheme: () => void; onLogout: () => void }) {
+function Shell({ session, theme, onToggleTheme, onLogout, onSession }: { session: Session; theme: "light" | "dark"; onToggleTheme: () => void; onLogout: () => void; onSession: (session: Session) => void }) {
   const screens = SCREENS.filter((screen) => screen.roles.includes(session.role));
   const groups = [...new Set(screens.map((s) => s.group))];
   const [screen, setScreen] = useState<ScreenId>("dashboard");
+  const [passwordSaved, setPasswordSaved] = useState(false);
   const isAdmin = session.role === "ROLE_ADMIN";
   // Admin may look at any store. Everyone else is fixed to their own store by the API anyway.
   const [adminStore, setAdminStore] = useState<number>(session.storeId ?? 1);
@@ -153,6 +158,17 @@ function Shell({ session, theme, onToggleTheme, onLogout }: { session: Session; 
           <div>
             <div className="account-name">{session.username}</div>
             <div className="account-role">{ROLE_NAMES[session.role]}</div>
+            <button
+              className="btn-link account-role"
+              type="button"
+              aria-current={screen === "password" ? "page" : undefined}
+              onClick={() => {
+                setPasswordSaved(false);
+                setScreen("password");
+              }}
+            >
+              Change password
+            </button>
           </div>
           {isAdmin ? (
             <label>
@@ -181,7 +197,29 @@ function Shell({ session, theme, onToggleTheme, onLogout }: { session: Session; 
         </div>
       </aside>
       <main id="content" tabIndex={-1}>
-        {storeId == null ? (
+        {screen === "password" ? (
+          <>
+            <PageHead title="Change password" lede="You stay signed in here. Everywhere else you are signed in, you will have to sign in again." />
+            {passwordSaved ? (
+              <p className="success" role="status">
+                <Icon name="check" />
+                <span>Your password is changed.</span>
+              </p>
+            ) : (
+              <Card title={session.username} className="narrow">
+                <PasswordForm
+                  session={session}
+                  onChanged={(next) => {
+                    onSession(next);
+                    setPasswordSaved(true);
+                  }}
+                  onCancel={() => setScreen("dashboard")}
+                  cancelLabel="Cancel"
+                />
+              </Card>
+            )}
+          </>
+        ) : storeId == null ? (
           <div className="banner critical" role="alert">
             <Icon name="cross" />
             <div>Your account has no store yet. Ask an admin to assign one; until then there is nothing to show.</div>
@@ -213,7 +251,11 @@ function Screen({ id, session, storeId, onNavigate }: { id: ScreenId; session: S
       return <Chat storeId={storeId} />;
     case "imports":
       return <Imports storeId={storeId} />;
+    case "users":
+      return <Users session={session} />;
     case "audit":
       return <Audit />;
+    case "password":
+      return null; // shown by Shell: it must also work for an account without a store
   }
 }

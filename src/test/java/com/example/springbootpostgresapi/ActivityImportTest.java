@@ -152,6 +152,19 @@ class ActivityImportTest {
                 .andExpect(jsonPath("$[?(@.issueType == 'NOT_FOUND' && @.count == 1)]").isNotEmpty());
     }
 
+    @Test
+    void aStockFileSaysWhichProductsHaveATotalThatDoesNotAddUp() throws Exception {
+        LocalDate day = LocalDate.now().minusDays(24);
+        // aud is everything in the store: bal + rac. The cable says 9, but 8 + 2 is 10.
+        json(token("admin", "admin123"), "/api/admin/inventory-imports/synthetic", Map.of("storeId", 2, "asOf", day.toString(),
+                "snapshotType", "SOD", "fileName", fileName(day, "SOD"), "rows",
+                List.of(Map.of("sku", "SKU-1001", "bal", 5, "aud", 6, "rac", 1, "held", 0),
+                        Map.of("sku", "SKU-2002", "bal", 8, "aud", 9, "rac", 2, "held", 0))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.audMismatchCount", is(1)))
+                .andExpect(jsonPath("$.audMismatchSkus[0]", is("SKU-2002")));
+    }
+
     private Map<String, Object> order(String id, LocalDate day, int ordered, int confirmed) {
         Map<String, Object> row = new HashMap<>(Map.of("orderId", id, "lineNo", 1, "sku", "sku-1001", "qtyOrdered", ordered,
                 "qtyConfirmed", confirmed, "qtyCancelled", 0, "qtyShipped", 0, "createdAt", day + " 09:00"));

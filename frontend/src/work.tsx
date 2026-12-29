@@ -543,15 +543,12 @@ function RunningPromotions({ storeId, refresh }: { storeId: number; refresh: num
 }
 
 interface ChatAnswer {
-  engine: string;
   answer: string;
-  toolCalls: { toolName: string; args: Record<string, string> }[];
 }
 
 interface ChatLine {
   from: "me" | "bot";
   text: string;
-  meta?: string;
 }
 
 export function Chat({ storeId }: { storeId: number }) {
@@ -575,11 +572,7 @@ export function Chat({ storeId }: { storeId: number }) {
     setBusy(true);
     try {
       const reply = await api<ChatAnswer>("/api/chat", { method: "POST", body: { message: question, storeId } });
-      const tools = reply.toolCalls.map((call) => call.toolName).join(", ");
-      setLines((current) => [
-        ...current,
-        { from: "bot", text: reply.answer, meta: `${reply.engine === "claude" ? "Claude" : "Keyword routing"}${tools ? ` · used ${tools}` : ""}` },
-      ]);
+      setLines((current) => [...current, { from: "bot", text: reply.answer }]);
     } catch (e) {
       setError(message(e));
     } finally {
@@ -609,7 +602,6 @@ export function Chat({ storeId }: { storeId: number }) {
             <div key={index} className={`bubble ${line.from}`}>
               <span className="sr-only">{line.from === "me" ? "You:" : "RetailMind:"}</span>
               {line.text}
-              {line.meta && <span className="meta">{line.meta}</span>}
             </div>
           ))}
           {busy && <p className="sub">Thinking…</p>}

@@ -92,7 +92,7 @@ Open http://localhost:3000 and sign in with a demo user and the password you cho
 
 Choose **Create your store** on the sign-in page. You enter an organization, a first store and your account, and you become the admin. You start with no products, so add them under **Products & stock**, then upload a day of stock.
 
-Each organization has its own stores, products, prices, users and audit trail, and cannot see anyone else's. The demo users and data are one organization, "RetailMind Demo". Email addresses are not verified, and an organization has one store for now.
+Each organization has its own stores, products, prices, users and audit trail, and cannot see anyone else's. The demo users and data are one organization, "RetailMind Demo". Add more stores under **Stores** (admins only); they share products and prices. Email addresses are not verified.
 
 ### Add realistic data (optional)
 
@@ -154,7 +154,7 @@ To change your own password, use **Change password** under your name. You need t
 
 ## Ask questions
 
-**Ask RetailMind** answers questions such as "what is low on stock?". With an `ANTHROPIC_API_KEY` in `.env`, Claude answers; without one, the app picks an answer by keyword. Both use the same six read-only lookups and only see the signed-in user's store.
+**Ask RetailMind** answers questions such as "what is low on stock?". With an `ANTHROPIC_API_KEY` in `.env`, Claude answers; without one, or without API credit, the app picks a lookup by keyword and states its figures. It understands low stock, a product by SKU, reconciliation for a day, fulfillment issues, discount suggestions and the store summary. Both use the same six read-only lookups and only see the signed-in user's store.
 
 `POST /api/mcp` offers the same lookups to MCP clients such as Claude Code. It needs the same login token, which lasts 15 minutes.
 

@@ -236,6 +236,7 @@ public class ClaudeChatService {
                         Map.of(), List.of()),
                 new ToolDef("getDailyReconciliation",
                         "Compares expected and actual end-of-day stock for one business date. Status is OK, VARIANCE or NO_DATA. "
+                                + "products lists the products that are off balance, largest loss first. "
                                 + "Defaults to today when no date is given.",
                         Map.of("date", DATE), List.of()),
                 new ToolDef("getFulfillmentIssues",

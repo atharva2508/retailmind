@@ -235,7 +235,7 @@ class ProductControllerIntegrationTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"message\":\"which products need discount for store 1\",\"storeId\":1,\"conversationId\":\"conv-discount\"}"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.answer", is("The discount suggestion engine recommends reviewing these SKUs for promotional action based on current risk and stock conditions.")))
+                .andExpect(jsonPath("$.answer", containsString("Suggested for a 10% discount")))
                 .andExpect(jsonPath("$.toolCalls[0].toolName", is("getDiscountSuggestions")));
     }
 

@@ -56,7 +56,7 @@ public class RetailMindToolService {
     private Map<String, Object> getDailyReconciliation(Map<String, String> args) {
         Long storeId = parseLong(args, "storeId");
         LocalDate date = parseDate(args, "date").orElse(LocalDate.now());
-        return inventoryService.getStoreReconciliation(storeId, date);
+        return inventoryService.getStoreReconciliationDetail(storeId, date);
     }
 
     private List<Map<String, Object>> getEssentialsAtRisk(Map<String, String> args) {

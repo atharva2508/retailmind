@@ -294,6 +294,11 @@ public class InventoryService {
         return lowStock;
     }
 
+    /** A product of the store's own organization, by SKU as stored (upper case). */
+    public java.util.Optional<Long> findProductId(Long storeId, String sku) {
+        return productRepository.findByOrganizationIdAndSku(requireStore(storeId).getOrganizationId(), sku).map(Product::getId);
+    }
+
     public Map<String, Object> getProductDetails(Long productId, Long storeId) {
         Product product = productRepository.findByIdAndOrganizationId(productId, requireStore(storeId).getOrganizationId())
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Product not found: " + productId));

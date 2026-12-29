@@ -142,6 +142,28 @@ class UserManagementTest {
     }
 
     @Test
+    void aPasswordTheManagerMayKnowDoesNotSurviveAPromotion() throws Exception {
+        String manager = login("store_manager", "manager123").get("accessToken").asText(); // store 1
+        long id = json(create(manager, "rising.star", "ROLE_USER", null).andExpect(status().isCreated())).get("id").asLong();
+        // The manager made this account, so they can also be the one who chose "its own" password.
+        String token = firstLogin("rising.star").get("accessToken").asText();
+
+        update(admin(), id, "ROLE_REVIEWER", 1L).andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error", org.hamcrest.Matchers.containsString("temporary password")));
+        call(body(put("/api/users/" + id), Map.of("role", "ROLE_REVIEWER", "storeId", 1, "password", "short")), admin()).andExpect(status().isBadRequest());
+        call(get("/api/products"), token).andExpect(status().isOk()); // refused changes change nothing
+        call(body(put("/api/users/" + id), Map.of("role", "ROLE_REVIEWER", "storeId", 1, "password", "from-the-admin-1")), admin())
+                .andExpect(status().isOk()).andExpect(jsonPath("$.role", is("ROLE_REVIEWER")));
+
+        call(get("/api/products"), token).andExpect(status().isUnauthorized());
+        mockMvc.perform(body(post("/api/auth/login"), Map.of("username", "rising.star", "password", "own-pass-123"))).andExpect(status().isUnauthorized());
+        assertEquals(true, login("rising.star", "from-the-admin-1").get("mustChangePassword").asBoolean());
+        // Any other change leaves the password alone.
+        update(admin(), id, "ROLE_USER", 2L).andExpect(status().isOk());
+        login("rising.star", "from-the-admin-1");
+    }
+
+    @Test
     void staffReviewersAndStrangersCannotManageUsers() throws Exception {
         for (String[] who : new String[][] {{"user", "user123"}, {"reviewer", "reviewer123"}}) {
             String token = login(who[0], who[1]).get("accessToken").asText();

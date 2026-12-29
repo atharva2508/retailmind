@@ -13,7 +13,14 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import java.util.List;
 import java.util.Map;
+import java.util.concurrent.Callable;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.stream.IntStream;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
@@ -23,6 +30,8 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 /** Changing your own password, resetting someone else's, and the forced change after a temporary one. */
 @SpringBootTest
@@ -40,6 +49,9 @@ class PasswordTest {
 
     @Autowired
     private JdbcTemplate jdbc;
+
+    @Autowired
+    private PlatformTransactionManager transactions;
 
     @Test
     void aTemporaryPasswordOnlyLetsYouChooseYourOwn() throws Exception {
@@ -96,6 +108,27 @@ class PasswordTest {
             change(token, "guess-number-" + i, OWN).andExpect(status().isBadRequest());
         }
         change(token, TEMPORARY, OWN).andExpect(status().isTooManyRequests());
+        assertEquals(5, jdbc.queryForObject("select count(*) from audit_events where action_type = 'PASSWORD_CHANGE_FAILED' and actor_username = 'guessed'", Integer.class));
+        assertEquals(1, jdbc.queryForObject("select count(*) from audit_events where action_type = 'LOGIN_LOCKED' and actor_username = 'guessed'", Integer.class));
+    }
+
+    @Test
+    void theSamePasswordRulesHoldEverywhere() throws Exception {
+        register("easy.guess", "seven77").andExpect(status().isBadRequest());
+        register("easy.guess", "Easy.Guess").andExpect(status().isBadRequest()).andExpect(jsonPath("$.error", containsString("username")));
+        call(body(post("/api/users"), Map.of("username", "easy.guess", "email", "easy@example.com", "password", "easy.guess", "role", "ROLE_USER", "storeId", 1)), admin())
+                .andExpect(status().isBadRequest());
+        long id = create("easy.guess", "ROLE_USER", 1);
+        change(signIn("easy.guess", TEMPORARY).get("accessToken").asText(), TEMPORARY, "easy.guess").andExpect(status().isBadRequest());
+        reset(admin(), id, "easy.guess").andExpect(status().isBadRequest());
+        // An email longer than its column is a clear 400 as well.
+        mockMvc.perform(body(post("/api/auth/register"), Map.of("username", "long.mail", "email", "a@" + ("b".repeat(60) + ".").repeat(5) + "com", "password", OWN)))
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.fields.email").exists());
+        signIn("easy.guess", TEMPORARY); // refused changes changed nothing
+    }
+
+    private ResultActions register(String username, String password) throws Exception {
+        return mockMvc.perform(body(post("/api/auth/register"), Map.of("username", username, "email", username + "@example.com", "password", password)));
     }
 
     @Test
@@ -143,6 +176,120 @@ class PasswordTest {
         assertFalse(signIn("user", "user123").get("mustChangePassword").asBoolean());
         mockMvc.perform(body(post("/api/auth/register"), Map.of("username", "chose.own", "email", "chose.own@example.com", "password", OWN)))
                 .andExpect(status().isCreated()).andExpect(jsonPath("$.mustChangePassword", is(false)));
+    }
+
+    @Test
+    void anOldDeviceCannotEndYourNewSession() throws Exception {
+        create("two.devices", "ROLE_USER", 1);
+        String setup = signIn("two.devices", TEMPORARY).get("accessToken").asText();
+        change(setup, TEMPORARY, OWN).andExpect(status().isOk());
+        JsonNode phone = signIn("two.devices", OWN);
+        JsonNode laptop = signIn("two.devices", OWN);
+
+        // The phone still holds a token from before the change and tries it.
+        JsonNode renewed = json(change(laptop.get("accessToken").asText(), OWN, "another-pass-1").andExpect(status().isOk()));
+        refresh(phone).andExpect(status().isUnauthorized());
+        JsonNode next = json(refresh(renewed).andExpect(status().isOk()));
+
+        // Same for a session that was signed out.
+        JsonNode signedOut = signIn("two.devices", "another-pass-1");
+        mockMvc.perform(body(post("/api/auth/logout"), Map.of("refreshToken", signedOut.get("refreshToken").asText()))).andExpect(status().isNoContent());
+        refresh(signedOut).andExpect(status().isUnauthorized());
+        JsonNode last = json(refresh(next).andExpect(status().isOk()));
+
+        // Theft is still answered: using a token twice ends the session it belongs to.
+        refresh(next).andExpect(status().isUnauthorized());
+        refresh(last).andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void aRefreshOrSignInDuringAPasswordChangeDoesNotSurviveIt() throws Exception {
+        long id = create("racer", "ROLE_USER", 1);
+        JsonNode session = signIn("racer", TEMPORARY);
+        for (Callable<Integer> attempt : List.<Callable<Integer>>of(
+                () -> refresh(session).andReturn().getResponse().getStatus(),
+                () -> login("racer", TEMPORARY).andReturn().getResponse().getStatus())) {
+            ExecutorService other = Executors.newSingleThreadExecutor();
+            try {
+                Future<Integer> answer = new TransactionTemplate(transactions).execute(tx -> {
+                    // What a password change does, stopped halfway while the other request arrives.
+                    jdbc.queryForList("select id from app_users where id = ? for update", id);
+                    Future<Integer> running = other.submit(attempt);
+                    try {
+                        Thread.sleep(700);
+                    } catch (InterruptedException e) {
+                        throw new IllegalStateException(e);
+                    }
+                    jdbc.update("update app_users set token_version = token_version + 1 where id = ?", id);
+                    jdbc.update("update refresh_tokens set revoked = true where user_id = ?", id);
+                    return running;
+                });
+                assertEquals(401, answer.get(10, TimeUnit.SECONDS));
+            } finally {
+                other.shutdownNow();
+            }
+        }
+    }
+
+    @Test
+    void aBusyDeviceDoesNotSignOutAnIdleOne() throws Exception {
+        create("many.devices", "ROLE_USER", 1);
+        JsonNode idle = signIn("many.devices", TEMPORARY);
+        JsonNode busy = signIn("many.devices", TEMPORARY);
+        JsonNode stale = busy;
+        for (int i = 0; i < 25; i++) {
+            stale = busy;
+            busy = json(refresh(busy).andExpect(status().isOk()));
+        }
+        // Signing in and out elsewhere does not push it out either.
+        for (int i = 0; i < 12; i++) {
+            JsonNode visit = signIn("many.devices", TEMPORARY);
+            mockMvc.perform(body(post("/api/auth/logout"), Map.of("refreshToken", visit.get("refreshToken").asText()))).andExpect(status().isNoContent());
+        }
+        refresh(idle).andExpect(status().isOk());
+        // Theft on the busy device is still noticed, and the table stays small.
+        refresh(stale).andExpect(status().isUnauthorized());
+        refresh(busy).andExpect(status().isUnauthorized());
+        int rows = jdbc.queryForObject("select count(*) from refresh_tokens where user_id = ?", Integer.class, idOf("many.devices"));
+        assertTrue(rows <= 30, "rows: " + rows);
+    }
+
+    @Test
+    void guessesSentAllAtOnceAreLimitedToo() throws Exception {
+        create("burst.login", "ROLE_USER", 1);
+        create("burst.change", "ROLE_USER", 1);
+        String token = signIn("burst.change", TEMPORARY).get("accessToken").asText();
+        assertEquals(5, checkedGuesses(401, i -> login("burst.login", "guess-number-" + i)));
+        assertEquals(5, checkedGuesses(400, i -> change(token, "guess-number-" + i, OWN)));
+        login("burst.login", TEMPORARY).andExpect(status().isTooManyRequests());
+    }
+
+    private interface Guess {
+        ResultActions send(int number) throws Exception;
+    }
+
+    /** Sends 30 guesses together and counts how many were really compared with the password. */
+    private long checkedGuesses(int wrongPassword, Guess guess) throws Exception {
+        ExecutorService pool = Executors.newFixedThreadPool(30);
+        try {
+            List<Callable<Integer>> guesses = IntStream.range(0, 30)
+                    .<Callable<Integer>>mapToObj(i -> () -> guess.send(i).andReturn().getResponse().getStatus()).toList();
+            long checked = 0;
+            for (Future<Integer> answer : pool.invokeAll(guesses)) {
+                if (answer.get() == wrongPassword) {
+                    checked++;
+                } else {
+                    assertEquals(429, answer.get());
+                }
+            }
+            return checked;
+        } finally {
+            pool.shutdownNow();
+        }
+    }
+
+    private ResultActions refresh(JsonNode session) throws Exception {
+        return mockMvc.perform(body(post("/api/auth/refresh"), Map.of("refreshToken", session.get("refreshToken").asText())));
     }
 
     private long create(String username, String role, int storeId) throws Exception {

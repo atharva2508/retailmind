@@ -67,7 +67,7 @@ public class AuthService {
         checkRegistrationLimit(clientAddress);
         String username = normalize(request.username());
         String email = normalize(request.email());
-        checkLength(request.password());
+        checkPassword(request.password(), username);
         if (userRepository.findByUsername(username).isPresent() || userRepository.findByEmail(email).isPresent()) {
             // One message for both, so the response does not say which one exists.
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Username or email is not available");
@@ -87,25 +87,21 @@ public class AuthService {
     public AuthResponse login(LoginRequest request, String clientAddress) {
         String username = normalize(request.username());
         String key = username + "|" + clientAddress;
-        Instant now = Instant.now();
-        Attempts attempts = failedLogins.get(key);
-        // Checked for every username, existing or not, so lockout does not reveal which accounts exist.
-        if (attempts != null && attempts.lockedUntil() != null && now.isBefore(attempts.lockedUntil())) {
-            throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS, "Too many failed logins, try again later");
-        }
+        // Counted for every username, existing or not, so lockout does not reveal which accounts exist.
+        int attempt = countAttempt(key, "Too many failed logins, try again later");
 
         Authentication authentication;
         try {
             authentication = authenticationManager.authenticate(new UsernamePasswordAuthenticationToken(username, request.password()));
         } catch (InternalAuthenticationServiceException e) {
             // The user lookup itself failed (database down). Not a wrong password: do not count or audit it.
+            failedLogins.computeIfPresent(key, (k, old) -> new Attempts(old.count() - 1, old.last()));
             throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "Service temporarily unavailable");
         } catch (AuthenticationException e) {
-            boolean nowLocked = recordFailure(key, now);
             // Only real accounts are audited, and the lock is logged once, so guessing cannot flood the audit trail.
             userRepository.findByUsername(username).ifPresent(known -> {
                 auditLogin("LOGIN_FAILED", username, known);
-                if (nowLocked) {
+                if (attempt == MAX_FAILURES) {
                     auditLogin("LOGIN_LOCKED", username, known);
                 }
             });
@@ -115,11 +111,11 @@ public class AuthService {
 
         AppUserDetails userDetails = (AppUserDetails) authentication.getPrincipal();
         User user = userRepository.findByUsername(userDetails.getUsername())
-                // The password was changed or reset between the check above and here.
-                .filter(found -> found.getTokenVersion() == userDetails.getTokenVersion())
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Unauthorized"));
+        // Refused when the password was changed or reset since the check above.
+        RefreshTokenService.RotatedToken session = refreshTokenService.createIfUnchanged(user.getId(), userDetails.getTokenVersion(), refreshExpiry());
         auditLogin("LOGIN_SUCCESS", user.getUsername(), user);
-        return issueTokens(user, refreshTokenService.create(user, refreshExpiry()));
+        return issueTokens(session.user(), session.rawToken());
     }
 
     // The typed username is attacker-controlled, so cap it before it goes into the audit table.
@@ -135,20 +131,20 @@ public class AuthService {
     }
 
     /** Needs the current password, so an unattended or stolen session cannot take the account over. Returns a new session. */
-    @Transactional
+    @Transactional(noRollbackFor = ResponseStatusException.class) // keeps the audit rows of a wrong guess
     public AuthResponse changePassword(ChangePasswordRequest request, String username, String clientAddress) {
         String key = username + "|" + clientAddress;
-        Instant now = Instant.now();
-        Attempts attempts = failedLogins.get(key);
-        if (attempts != null && attempts.lockedUntil() != null && now.isBefore(attempts.lockedUntil())) {
-            throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS, "Too many wrong passwords, try again later");
-        }
+        int attempt = countAttempt(key, "Too many wrong passwords, try again later");
         User user = userRepository.lockActiveByUsername(username)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Unauthorized"));
         if (!passwordEncoder.matches(request.currentPassword(), user.getPassword())) {
-            recordFailure(key, now);
+            auditLogin("PASSWORD_CHANGE_FAILED", username, user);
+            if (attempt == MAX_FAILURES) {
+                auditLogin("LOGIN_LOCKED", username, user);
+            }
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "The current password is wrong");
         }
+        failedLogins.remove(key);
         if (request.newPassword().equals(request.currentPassword())) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "The new password must be different");
         }
@@ -159,7 +155,7 @@ public class AuthService {
 
     /** Stores a new password and ends every session of the user. The caller holds a lock on the row and runs in a transaction. */
     void setPassword(User user, String password, boolean temporary) {
-        checkLength(password);
+        checkPassword(password, user.getUsername());
         user.setPassword(passwordEncoder.encode(password));
         user.setMustChangePassword(temporary);
         user.setTokenVersion(user.getTokenVersion() + 1);
@@ -169,7 +165,11 @@ public class AuthService {
         failedLogins.keySet().removeIf(key -> key.startsWith(user.getUsername() + "|"));
     }
 
-    static void checkLength(String password) {
+    /** What every way of setting a password has in common. The minimum length is on the request classes. */
+    static void checkPassword(String password, String username) {
+        if (password.equalsIgnoreCase(username)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "The password must not be the username");
+        }
         // bcrypt only reads the first 72 bytes; anything longer would be silently cut.
         if (password.getBytes(java.nio.charset.StandardCharsets.UTF_8).length > 72) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Password is too long");
@@ -193,16 +193,23 @@ public class AuthService {
         }
     }
 
-    /** Returns true when this failure is the one that starts the lock. */
-    private boolean recordFailure(String key, Instant now) {
+    /**
+     * Counts a password check before it runs and returns its number, or answers 429 after MAX_FAILURES. Counting only
+     * once a check has failed would let any number of guesses through together. A right password clears the count.
+     */
+    private int countAttempt(String key, String refusal) {
+        Instant now = Instant.now();
+        Instant expired = now.minus(LOCK_TIME);
         if (failedLogins.size() >= MAX_TRACKED_USERNAMES) {
-            failedLogins.values().removeIf(a -> a.lastFailure().isBefore(now.minus(LOCK_TIME)));
+            failedLogins.values().removeIf(a -> a.last().isBefore(expired));
         }
-        Attempts updated = failedLogins.compute(key, (k, old) -> {
-            int failures = old == null || old.lastFailure().isBefore(now.minus(LOCK_TIME)) ? 1 : old.failures() + 1;
-            return new Attempts(failures, failures >= MAX_FAILURES ? now.plus(LOCK_TIME) : null, now);
-        });
-        return updated.failures() == MAX_FAILURES;
+        // A refused attempt keeps the old time, so trying again does not make the lock longer.
+        Attempts updated = failedLogins.compute(key, (k, old) -> old == null || old.last().isBefore(expired) ? new Attempts(1, now)
+                : new Attempts(old.count() + 1, old.count() >= MAX_FAILURES ? old.last() : now));
+        if (updated.count() > MAX_FAILURES) {
+            throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS, refusal);
+        }
+        return updated.count();
     }
 
     private Instant refreshExpiry() {
@@ -214,5 +221,5 @@ public class AuthService {
                 user.getStoreId(), user.isMustChangePassword());
     }
 
-    private record Attempts(int failures, Instant lockedUntil, Instant lastFailure) {}
+    private record Attempts(int count, Instant last) {}
 }

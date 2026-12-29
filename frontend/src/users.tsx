@@ -1,4 +1,4 @@
-import { FormEvent, useState } from "react";
+import { FormEvent, useEffect, useRef, useState } from "react";
 import { api, Role, Session } from "./api";
 import { Card, count, ErrorBox, Icon, Loading, message, PageHead, ROLE_NAMES, STORES, useLoad, when } from "./ui";
 
@@ -51,12 +51,25 @@ export function Users({ session }: { session: Session }) {
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [editing, setEditing] = useState<{ id: number; role: Role; storeId: number | null } | null>(null);
+  const [editing, setEditing] = useState<{ id: number; role: Role; storeId: number | null; password: string } | null>(null);
   const [deleting, setDeleting] = useState<number | null>(null);
   const [resetting, setResetting] = useState<{ id: number; password: string } | null>(null);
 
+  // The list can be long: bring the result to the person who is working further down.
+  const noticeRef = useRef<HTMLParagraphElement>(null);
+  useEffect(() => {
+    if (notice) noticeRef.current?.focus();
+  }, [notice]);
+  const rowErrorRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (error) rowErrorRef.current?.scrollIntoView({ block: "nearest" });
+  }, [error]);
+
+  const openRow = editing?.id ?? resetting?.id ?? deleting;
+
   /** One row is open at a time, for one thing. */
   function closeRow() {
+    setError(null);
     setEditing(null);
     setDeleting(null);
     setResetting(null);
@@ -90,13 +103,17 @@ export function Users({ session }: { session: Session }) {
         lede={isAdmin ? "Create accounts, choose what each person can do, and remove people who leave." : "Add staff to your store and remove people who leave. Only an admin can give other roles."}
       />
       {notice && (
-        <p className="success" role="status">
+        <p className="success" role="status" tabIndex={-1} ref={noticeRef}>
           <Icon name="check" />
           <span>{notice}</span>
         </p>
       )}
-      <ErrorBox text={error} />
-      <NewUser isAdmin={isAdmin} busy={busy} onCreate={(user) => act(`${user.username.toLowerCase()} can now sign in. Give them the temporary password; they choose their own the first time.`, () => api("/api/users", { method: "POST", body: user }))} />
+      <ErrorBox text={openRow == null ? error : null} />
+      <NewUser isAdmin={isAdmin} busy={busy} onCreate={(user) => {
+          closeRow();
+          return act(`${user.username.toLowerCase()} can now sign in. Give them the temporary password; they choose their own the first time.`, () => api("/api/users", { method: "POST", body: user }));
+        }}
+      />
       <Card title={list.data ? `${count(list.data.length)} ${list.data.length === 1 ? "user" : "users"}` : "Users"} sub={waiting > 0 ? `${count(waiting)} registered themselves and cannot see anything until you give them a store.` : undefined}>
         <Loading show={list.loading} />
         <ErrorBox text={list.error} />
@@ -117,9 +134,11 @@ export function Users({ session }: { session: Session }) {
               <tbody>
                 {list.data.map((u) => {
                   const edit = editing?.id === u.id ? editing : null;
+                  // Their store's manager may know the password of a staff account, so a higher role needs a new one.
+                  const needsPassword = edit != null && u.role === "ROLE_USER" && u.storeId != null && edit.role !== "ROLE_USER";
                   return (
                     <tr key={u.id}>
-                      <td>
+                      <td className="person">
                         <b>{u.username}</b>
                         {u.username === session.username && " (you)"}
                         <div className="sub">{u.email}</div>
@@ -139,31 +158,46 @@ export function Users({ session }: { session: Session }) {
                       <td>{when(u.createdAt)}</td>
                       <td>
                         {edit ? (
-                          <div className="actions">
-                            <button
-                              className="btn btn-primary btn-sm"
-                              type="button"
-                              disabled={busy || (edit.storeId == null && edit.role !== "ROLE_ADMIN")}
-                              onClick={() => act(`Saved ${u.username}. It takes effect right away.`, () => api(`/api/users/${u.id}`, { method: "PUT", body: { role: edit.role, storeId: edit.storeId } }))}
-                            >
-                              Save
-                            </button>
-                            <button className="btn btn-ghost btn-sm" type="button" onClick={() => setEditing(null)}>
-                              Cancel
-                            </button>
-                          </div>
+                          <form
+                            key="edit"
+                            onSubmit={(event) => {
+                              event.preventDefault();
+                              act(
+                                needsPassword ? `Saved ${u.username}. Give them the temporary password; they choose their own when they sign in.` : `Saved ${u.username}. It takes effect right away.`,
+                                () => api(`/api/users/${u.id}`, { method: "PUT", body: { role: edit.role, storeId: edit.storeId, password: needsPassword ? edit.password : undefined } }),
+                              );
+                            }}
+                          >
+                            {needsPassword && (
+                              <label>
+                                Temporary password for {u.username} (8 or more characters)
+                                <input type="password" value={edit.password} onChange={(e) => setEditing({ ...edit, password: e.target.value })} required minLength={8} maxLength={72} autoComplete="new-password" />
+                              </label>
+                            )}
+                            <div className="actions">
+                              <button className="btn btn-primary btn-sm" type="submit" disabled={busy || (edit.storeId == null && edit.role !== "ROLE_ADMIN")}>
+                                Save
+                              </button>
+                              <button className="btn btn-ghost btn-sm" type="button" onClick={closeRow}>
+                                Cancel
+                              </button>
+                            </div>
+                            {needsPassword && <p className="sub">Needed for a higher role, because the store's manager may know the current one. It signs them out everywhere.</p>}
+                          </form>
                         ) : deleting === u.id ? (
-                          <div className="actions" role="group" aria-label={`Delete ${u.username}?`}>
-                            <button className="btn btn-danger btn-sm" type="button" autoFocus disabled={busy} onClick={() => act(`Deleted ${u.username}. They no longer have access.`, () => api(`/api/users/${u.id}`, { method: "DELETE" }))}>
+                          // Its own key, so it is a new element and Keep really gets the focus: a second Enter must not delete.
+                          <div key="delete" className="actions" role="group" aria-label={`Delete ${u.username}? This cannot be undone, and the username cannot be used again.`}>
+                            <button className="btn btn-danger btn-sm" type="button" disabled={busy} onClick={() => act(`Deleted ${u.username}. They no longer have access.`, () => api(`/api/users/${u.id}`, { method: "DELETE" }))}>
                               Yes, delete {u.username}
                             </button>
-                            <button className="btn btn-ghost btn-sm" type="button" onClick={() => setDeleting(null)}>
+                            <button className="btn btn-ghost btn-sm" type="button" autoFocus onClick={closeRow}>
                               Keep
                             </button>
                             <span className="sub">This cannot be undone, and the username cannot be used again.</span>
                           </div>
                         ) : resetting?.id === u.id ? (
                           <form
+                            key="reset"
                             onSubmit={(event) => {
                               event.preventDefault();
                               act(`Reset the password of ${u.username}. Give them the temporary one; they choose their own when they sign in.`, () => api(`/api/users/${u.id}/password`, { method: "PUT", body: { password: resetting.password } }));
@@ -193,7 +227,7 @@ export function Users({ session }: { session: Session }) {
                                   aria-label={`Change role or store of ${u.username}`}
                                   onClick={() => {
                                     closeRow();
-                                    setEditing({ id: u.id, role: u.role, storeId: u.storeId });
+                                    setEditing({ id: u.id, role: u.role, storeId: u.storeId, password: "" });
                                   }}
                                 >
                                   Change
@@ -223,6 +257,11 @@ export function Users({ session }: { session: Session }) {
                               </button>
                             </div>
                           )
+                        )}
+                        {openRow === u.id && (
+                          <div ref={rowErrorRef}>
+                            <ErrorBox text={error} />
+                          </div>
                         )}
                       </td>
                     </tr>

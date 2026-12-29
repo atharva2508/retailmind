@@ -32,4 +32,9 @@ public interface UserRepository extends JpaRepository<User, Long> {
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select u from User u where u.active = true and u.id = :id")
     Optional<User> lockActiveById(@Param("id") Long id);
+
+    // The version is compared by the database after the lock is granted, so a user read earlier cannot hide a change.
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select u from User u where u.active = true and u.id = :id and u.tokenVersion = :tokenVersion")
+    Optional<User> lockActiveByIdAndTokenVersion(@Param("id") Long id, @Param("tokenVersion") int tokenVersion);
 }

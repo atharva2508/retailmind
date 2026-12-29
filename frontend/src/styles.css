@@ -244,6 +244,8 @@ tr.detail-row .card { box-shadow: 0 0 0 1px var(--ring); background: var(--page)
 .code { font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; font-size: 0.82rem; color: var(--ink-2); }
 .sub { color: var(--ink-muted); font-size: 0.8rem; }
 .empty { color: var(--ink-muted); padding: 8px 0; }
+.person { min-width: 11rem; overflow-wrap: anywhere; } /* a very long email must not push the buttons away */
+td .error { margin-top: 8px; }
 
 /* ---------- forms & buttons ---------- */
 form { display: grid; gap: 14px; }

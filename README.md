@@ -138,6 +138,7 @@ Admins and store managers have a **Users** screen.
 - **A store manager** adds and removes staff in their own store. They cannot create reviewers: someone who could, could approve their own proposals through a second account.
 - **Resetting a password** follows the same limits as deleting. It sets a temporary password and signs the person out everywhere.
 - A new account and a reset password are both temporary: at the next sign-in the person must choose their own before they can open anything.
+- **Giving store staff a higher role** needs a new temporary password, because their manager may know the current one.
 - Nobody can change or delete their own account there, and the last admin cannot be removed.
 - **Deleting** ends access immediately and erases the email and password. The username stays reserved, because proposals and the audit trail refer to people by username.
 

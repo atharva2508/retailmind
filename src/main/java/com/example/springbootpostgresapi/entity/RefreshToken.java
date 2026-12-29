@@ -35,6 +35,10 @@ public class RefreshToken {
     @JoinColumn(name = "user_id", nullable = false)
     private User user;
 
+    // The sign-in this token goes back to. Every refresh keeps it.
+    @Column(nullable = false, length = 36)
+    private String sessionId;
+
     @Column(nullable = false)
     private Instant expiryDate;
 

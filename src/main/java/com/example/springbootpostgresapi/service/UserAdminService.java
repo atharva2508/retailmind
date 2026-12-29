@@ -66,8 +66,8 @@ public class UserAdminService {
             storeId = scope;
         }
         checkRoleAndStore(request.role(), storeId);
-        AuthService.checkLength(request.password());
         String username = AuthService.normalize(request.username());
+        AuthService.checkPassword(request.password(), username);
         String email = AuthService.normalize(request.email());
         // Deleted users still count: their username stays reserved.
         if (userRepository.findByUsername(username).isPresent() || userRepository.findByEmail(email).isPresent()) {
@@ -85,10 +85,19 @@ public class UserAdminService {
     public UserView update(Long id, UpdateUserRequest request, Authentication authentication) {
         checkRoleAndStore(request.role(), request.storeId());
         User user = lockForChange(id, null, authentication);
+        // The store's manager can create and reset staff accounts, so they may know this password. With it they could
+        // approve their own proposals. Self-registered users have no store yet: no manager could touch them.
+        if (STAFF.equals(user.getRole()) && user.getStoreId() != null && !STAFF.equals(request.role()) && request.password() == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Set a temporary password too: a store manager may know the current one");
+        }
         String before = describe(user);
         user.setRole(request.role());
         user.setStoreId(request.storeId());
         audit("USER_UPDATED", user, authentication, "Changed " + user.getUsername() + " from " + before + " to " + describe(user));
+        if (request.password() != null) {
+            authService.setPassword(user, request.password(), true);
+            audit("PASSWORD_RESET", user, authentication, "Reset the password of " + user.getUsername());
+        }
         return view(user, null, authentication.getName());
     }
 
